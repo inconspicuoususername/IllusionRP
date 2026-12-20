@@ -58,6 +58,22 @@ float GGXVisibleNormalPdf(float roughness, float3 N, float3 V, float3 L)
     return G1_Smith(roughness, NoV) * D / (4.0 * NoV);
 }
 
+// The density SampleReceiverLobes gives a direction.
+float ReceiverLobesPdf(RayTracedGIReceiver receiver, bool specular, float3 direction)
+{
+    float3 N = receiver.normalWS;
+    float NoL = dot(N, direction);
+    if (NoL <= 0.0)
+        return 0.0;
+    if (!specular)
+        return NoL / RTXDI_GI_PI;
+    float3 V = receiver.viewDirWS;
+    float roughness = max(receiver.perceptualRoughness, kMinRoughness);
+    float NoV = saturate(dot(N, V));
+    float G1 = NoV > 0.0 ? G1_Smith(roughness, NoV) : 0.0;
+    return lerp(NoL / RTXDI_GI_PI, GGXVisibleNormalPdf(roughness, N, V, direction), G1 / (G1 + 1.0));
+}
+
 // Samples the receiver's lobes as the RTXDI sample's BRDF rays do, with the white albedo and reflectance of the bridge:
 // the specular lobe is chosen by its reflectance against the diffuse albedo, and the density is the mixture of both lobes.
 // The lobe roughness is the perceptual roughness of the sampled lobe, 1 for the diffuse lobe.

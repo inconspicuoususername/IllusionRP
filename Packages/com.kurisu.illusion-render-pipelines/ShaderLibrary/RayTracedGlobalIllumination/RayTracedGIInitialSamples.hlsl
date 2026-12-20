@@ -158,33 +158,8 @@ SecondarySample BelowSurfaceSample(RayTracedGIReceiver receiver, float3 directio
 
 #if USE_RAY_QUERY
 
-bool RayTracedGIInDispatch(uint2 reservoirPosition)
+SecondarySample TraceSecondarySample(uint2 pixel, RayTracedGIReceiver receiver, float3 direction, float lobeRoughness)
 {
-    const uint2 viewport = uint2(g_GIConst.view.viewportSize);
-    const uint dispatchWidth = g_GIConst.runtimeParams.activeCheckerboardField != 0 ? (viewport.x + 1) / 2 : viewport.x;
-    return reservoirPosition.x < dispatchWidth && reservoirPosition.y < viewport.y;
-}
-
-void RayTracedGIInitialSamples(uint2 reservoirPosition)
-{
-    if (!RayTracedGIInDispatch(reservoirPosition))
-        return;
-    const uint2 pixel = RTXDI_ReservoirPosToPixelPos(reservoirPosition, g_GIConst.runtimeParams.activeCheckerboardField);
-    RayTracedGIReceiver receiver;
-    float3 direction;
-    float pdf;
-    float lobeRoughness;
-    if (!SampleInitialRay(pixel, receiver, direction, pdf, lobeRoughness))
-    {
-        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_NONE, (SecondarySample)0, 0.0);
-        return;
-    }
-    if (!(pdf > 0.0))
-    {
-        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_BELOW_SURFACE, BelowSurfaceSample(receiver, direction), 0.0);
-        return;
-    }
-
     PathState path;
     SecondarySample secondary;
     BeginSecondarySample(pixel, receiver, direction, path, secondary);
@@ -242,7 +217,7 @@ void RayTracedGIInitialSamples(uint2 reservoirPosition)
         instanceMask = PT_INSTANCE_SHADOW;
     }
     secondary.radiance = SecondaryRadiance(path, workingContext);
-    StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_TRACED, secondary, pdf);
+    return secondary;
 }
 
 #else
@@ -359,7 +334,67 @@ SecondarySample TraceSecondarySample(uint2 pixel, RayTracedGIReceiver receiver, 
     return secondary;
 }
 
-void RayGen_InitialSamples(uint2 reservoirPosition)
+#endif
+
+#define RAY_TRACED_GI_FOOTPRINT_RANDOM_SEED 31
+
+bool FootprintLightEnabled()
+{
+    return g_GIConst.footprintLightAxisCos.w < 1.0;
+}
+
+// The distance from the footprint light to the first surface along a direction, or a negative value.
+float TraceFootprintLight(float3 direction, float maxDistance)
+{
+    RayDesc ray;
+    ray.Origin = g_GIConst.footprintLightPositionRange.xyz;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = maxDistance;
+    IllusionPathPayload payload = PathTracingCreatePayload(PT_RAY_SCATTER, 0, 0.0, 0.0);
+    PathTracingInlineHit hit;
+    return PathTracingInlineTraceHit(SceneBVH, RAY_FLAG_NONE, PT_INSTANCE_SHADOW, ray, payload, hit) ? hit.t : -1.0;
+}
+
+float FootprintDistanceTolerance(float rayLength)
+{
+    return g_GIConst.view.rayBias + rayLength * 1e-3;
+}
+
+// The solid angle density, at the ray origin, with which footprint sampling reaches a secondary surface: the light
+// picks a direction uniformly in its cone and takes the first surface along it.
+float FootprintPdf(float3 origin, SecondarySample secondary, bool traceVisibility)
+{
+    if (secondary.environment)
+        return 0.0;
+    const float3 lightPosition = g_GIConst.footprintLightPositionRange.xyz;
+    const float cosCone = g_GIConst.footprintLightAxisCos.w;
+    const float3 fromLight = secondary.position - lightPosition;
+    const float lightDistance = length(fromLight);
+    if (lightDistance <= 0.0 || lightDistance > g_GIConst.footprintLightPositionRange.w)
+        return 0.0;
+    const float3 lightDirection = fromLight / lightDistance;
+    if (dot(lightDirection, g_GIConst.footprintLightAxisCos.xyz) < cosCone)
+        return 0.0;
+    if (traceVisibility && TraceFootprintLight(lightDirection, lightDistance - FootprintDistanceTolerance(lightDistance)) >= 0.0)
+        return 0.0;
+    const float3 toOrigin = origin - secondary.position;
+    const float originDistance2 = dot(toOrigin, toOrigin);
+    const float cosOrigin = abs(dot(secondary.normal, toOrigin)) / sqrt(max(originDistance2, 1e-12));
+    const float areaPdf = abs(dot(secondary.normal, lightDirection)) / (2.0 * RTXDI_GI_PI * (1.0 - cosCone) * lightDistance * lightDistance);
+    return areaPdf * originDistance2 / max(cosOrigin, 1e-4);
+}
+
+// What resampling ranks a candidate by: the radiance that arrives, weighted by the receiver's cosine.
+float InitialSampleTarget(RayTracedGIReceiver receiver, float3 direction, SecondarySample secondary)
+{
+    return dot(secondary.radiance, float3(0.2126, 0.7152, 0.0722)) * saturate(dot(receiver.normalWS, direction));
+}
+
+// A bounce off a spot light's small bright footprint is rarely found by a ray from the receiver's lobes. So a second
+// candidate aims at a point the light reaches, both candidates are weighted by the balance heuristic of the two
+// strategies, and one of them becomes the initial sample.
+void GenerateInitialSample(uint2 reservoirPosition)
 {
     const uint2 viewport = uint2(g_GIConst.view.viewportSize);
     const uint dispatchWidth = g_GIConst.runtimeParams.activeCheckerboardField != 0 ? (viewport.x + 1) / 2 : viewport.x;
@@ -368,18 +403,89 @@ void RayGen_InitialSamples(uint2 reservoirPosition)
 
     const uint2 pixel = RTXDI_ReservoirPosToPixelPos(reservoirPosition, g_GIConst.runtimeParams.activeCheckerboardField);
     RayTracedGIReceiver receiver;
-    float3 direction;
-    float pdf;
+    float3 lobeDirection;
+    float lobePdf;
     float lobeRoughness;
-    if (!SampleInitialRay(pixel, receiver, direction, pdf, lobeRoughness))
+    if (!SampleInitialRay(pixel, receiver, lobeDirection, lobePdf, lobeRoughness))
+    {
         StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_NONE, (SecondarySample)0, 0.0);
-    else if (pdf > 0.0)
-        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_TRACED, TraceSecondarySample(pixel, receiver, direction, lobeRoughness), pdf);
-    else
-        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_BELOW_SURFACE, BelowSurfaceSample(receiver, direction), 0.0);
+        return;
+    }
+
+    const bool footprint = FootprintLightEnabled();
+    const float3 origin = RayTracedGIRayOrigin(receiver.positionWS, receiver.normalWS, receiver.viewDepth, g_GIConst.view);
+    RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(pixel, g_GIConst.runtimeParams.frameIndex, RAY_TRACED_GI_FOOTPRINT_RANDOM_SEED);
+
+    // The second candidate: a direction towards the first surface along a direction in the light's cone.
+    float3 footprintDirection = 0.0;
+    float footprintDistance = -1.0;
+    if (footprint)
+    {
+        const float cosCone = g_GIConst.footprintLightAxisCos.w;
+        const float3 axis = g_GIConst.footprintLightAxisCos.xyz;
+        const float cosTheta = 1.0 - RTXDI_GetNextRandom(rng) * (1.0 - cosCone);
+        const float sinTheta = sqrt(saturate(1.0 - cosTheta * cosTheta));
+        const float phi = 2.0 * RTXDI_GI_PI * RTXDI_GetNextRandom(rng);
+        const float3 tangent = normalize(abs(axis.y) < 0.99 ? cross(axis, float3(0.0, 1.0, 0.0)) : cross(axis, float3(1.0, 0.0, 0.0)));
+        const float3 lightDirection = normalize(axis * cosTheta + (tangent * cos(phi) + cross(axis, tangent) * sin(phi)) * sinTheta);
+        const float lightDistance = TraceFootprintLight(lightDirection, g_GIConst.footprintLightPositionRange.w);
+        if (lightDistance > 0.0)
+        {
+            const float3 toPoint = g_GIConst.footprintLightPositionRange.xyz + lightDirection * lightDistance - origin;
+            footprintDistance = length(toPoint);
+            footprintDirection = toPoint / max(footprintDistance, 1e-6);
+            if (footprintDistance <= FootprintDistanceTolerance(footprintDistance) || dot(receiver.normalWS, footprintDirection) <= 0.0)
+                footprintDistance = -1.0;
+        }
+    }
+
+    SecondarySample chosen = BelowSurfaceSample(receiver, lobeDirection);
+    uint chosenKind = RAY_TRACED_GI_SAMPLE_BELOW_SURFACE;
+    float chosenTarget = 0.0;
+    float chosenPdf = 0.0;
+    float weightSum = 0.0;
+    [loop]
+    for (uint candidate = 0; candidate < 2; candidate++)
+    {
+        const bool lobe = candidate == 0;
+        if (lobe ? !(lobePdf > 0.0) : footprintDistance < 0.0)
+            continue;
+        const float3 direction = lobe ? lobeDirection : footprintDirection;
+        const SecondarySample secondary = TraceSecondarySample(pixel, receiver, direction, lobe ? lobeRoughness : 1.0);
+        float pdf = lobePdf;
+        if (!lobe)
+        {
+            // The candidate only counts when the receiver sees the point the light reached.
+            if (secondary.environment || abs(distance(secondary.position, origin) - footprintDistance) > FootprintDistanceTolerance(footprintDistance))
+                continue;
+            pdf = ReceiverLobesPdf(receiver, g_GIConst.specular != 0, direction) + FootprintPdf(origin, secondary, false);
+        }
+        else if (footprint)
+        {
+            pdf += FootprintPdf(origin, secondary, true);
+        }
+        const float target = InitialSampleTarget(receiver, direction, secondary);
+        const float weight = pdf > 0.0 ? target / pdf : 0.0;
+        weightSum += weight;
+        // Without a contribution the lobe candidate is kept, as it is without a footprint light.
+        if (lobe || RTXDI_GetNextRandom(rng) * weightSum < weight)
+        {
+            chosen = secondary;
+            chosenKind = RAY_TRACED_GI_SAMPLE_TRACED;
+            chosenTarget = target;
+            chosenPdf = pdf;
+        }
+    }
+    // The density of the chosen candidate among both, which the lobe density is on its own.
+    if (footprint && chosenTarget > 0.0)
+        chosenPdf = chosenTarget / weightSum;
+    StoreInitialSample(reservoirPosition, chosenKind, chosen, chosenPdf);
 }
 
-
+#if USE_RAY_QUERY
+void RayTracedGIInitialSamples(uint2 reservoirPosition) { GenerateInitialSample(reservoirPosition); }
+#else
+void RayGen_InitialSamples(uint2 reservoirPosition) { GenerateInitialSample(reservoirPosition); }
 #endif
 
 #endif

@@ -454,6 +454,16 @@ namespace Illusion.Rendering
             constants.MotionVectors = screenMotion ? 1u : 0u;
             constants.Specular = specular ? 1u : 0u;
             constants.RadianceClamp = volume.radianceClamp.value;
+            var spot = !offscreenCapture && volume.spotFootprintSampling.value ? _scene.Lights.BrightestSpot : null;
+            constants.FootprintLightAxisCos = new Vector4(0.0f, 0.0f, 1.0f, 2.0f);
+            if (spot)
+            {
+                var spotTransform = spot.transform;
+                Vector3 axis = spotTransform.forward;
+                Vector3 position = spotTransform.position;
+                constants.FootprintLightPositionRange = new Vector4(position.x, position.y, position.z, spot.range);
+                constants.FootprintLightAxisCos = new Vector4(axis.x, axis.y, axis.z, Mathf.Cos(0.5f * spot.spotAngle * Mathf.Deg2Rad));
+            }
             var motion = screenMotion ? resourceData.motionVectorColor : renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
             constants.ReblurHitDistParams = new Vector4(3.0f, 0.1f, 20.0f, 0.0f);
 

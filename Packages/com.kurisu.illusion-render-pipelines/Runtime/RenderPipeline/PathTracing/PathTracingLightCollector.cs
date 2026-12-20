@@ -28,6 +28,10 @@ namespace Illusion.Rendering.PathTracing
         /// The largest share of a light's lit footprint that changed since the previous frame, from 0 to 1.
         /// </summary>
         public float Change { get; private set; }
+        /// <summary>
+        /// The spot light with the highest intensity, or null.
+        /// </summary>
+        public Light BrightestSpot { get; private set; }
         private readonly Dictionary<EntityId, LightState> _states = new();
         private readonly List<EntityId> _staleStates = new();
         private int _trackedFrame = -1;
@@ -60,6 +64,7 @@ namespace Illusion.Rendering.PathTracing
             Targets.Add(PathTracingLightTarget.Everything);
             bool renderingLayers = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset { useRenderingLayers: true };
             Light brightest = null;
+            BrightestSpot = null;
             bool track = _trackedFrame != PathTracingFrame.Index;
             if (track) Change = 0.0f;
             foreach (var light in _sceneLights)
@@ -95,6 +100,8 @@ namespace Illusion.Rendering.PathTracing
                         extended.UniqueID = target; // Debug coloring only.
                         extended.TargetIndex = target;
                         Lights.Add(info); LightsEx.Add(extended); LightIds.Add(light.GetEntityId());
+                        if (light.type == LightType.Spot && (!BrightestSpot || light.intensity > BrightestSpot.intensity))
+                            BrightestSpot = light;
                         break;
                 }
             }

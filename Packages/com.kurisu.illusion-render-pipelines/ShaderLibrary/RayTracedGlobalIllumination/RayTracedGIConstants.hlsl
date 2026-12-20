@@ -44,6 +44,10 @@ struct RayTracedGIConstants
     float radianceClamp;
     uint pad2;
     uint pad3;
+    // The spot light whose lit footprint initial sampling aims at. xyz: position, w: range.
+    float4 footprintLightPositionRange;
+    // xyz: axis, w: cosine of the half cone angle, above 1 without such a light.
+    float4 footprintLightAxisCos;
 };
 
 StructuredBuffer<RayTracedGIConstants> t_RayTracedGIConstants;

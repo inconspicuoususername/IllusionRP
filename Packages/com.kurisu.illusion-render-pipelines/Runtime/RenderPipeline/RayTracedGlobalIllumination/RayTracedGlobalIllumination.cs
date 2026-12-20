@@ -119,6 +119,9 @@ namespace Illusion.Rendering
         [Tooltip("The number of frames a reservoir accumulates before older samples lose weight.")]
         public ClampedIntParameter maxHistoryLength = new(8, 1, 64);
 
+        [Tooltip("Aim a second initial ray per pixel at the surfaces the brightest spot light reaches, such as a flashlight's beam. Its bounce is then found every frame instead of by chance, at the cost of about one more GI ray per pixel.")]
+        public BoolParameter spotFootprintSampling = new(true);
+
         [Tooltip("How strongly a moving or changing light shortens the history of resampling, the radiance cache and the denoiser. History lasts as long as the light takes to move a sixteenth of its footprint, divided by this. 0 keeps the history, which trails behind moving lights.")]
         public ClampedFloatParameter lightChangeSensitivity = new(1.0f, 0.0f, 8.0f);
 
