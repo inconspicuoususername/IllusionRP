@@ -295,7 +295,7 @@ uint RayTracedGIHistoryLimit(int2 previousPixel, uint limit)
     }
     if (change.x <= 0.0)
         return limit;
-    return min(limit, uint(clamp(g_Const.footprintLightMotion.w * change.y / change.x, 1.0, 255.0)));
+    return min(limit, uint(clamp(g_Const.footprintLightMotion.w * change.y / change.x, max(g_Const.footprintLightSweep.y, 1.0), 255.0)));
 }
 
 // Screen motion from the motion vectors when the camera has them, otherwise from the previous camera; the depth change

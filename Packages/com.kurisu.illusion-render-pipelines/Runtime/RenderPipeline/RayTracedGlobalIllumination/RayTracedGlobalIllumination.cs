@@ -125,6 +125,9 @@ namespace Illusion.Rendering
         [Tooltip("How strongly a moving or changing light shortens the history of resampling, the radiance cache and the denoiser. History lasts as long as the light takes to move a sixteenth of its footprint, divided by this. 0 keeps the history, which trails behind moving lights.")]
         public ClampedFloatParameter lightChangeSensitivity = new(1.0f, 0.0f, 8.0f);
 
+        [Tooltip("The fewest frames of denoiser history a pixel keeps next to the moving footprint of the brightest spot light; resampling keeps half as many. Fewer frames trail less behind the light and show more per-frame noise.")]
+        public ClampedIntParameter lightChangeMinHistory = new(6, 1, 30);
+
         [Tooltip("The most frames a pixel's resampling history lasts before it restarts from fresh samples.")]
         public ClampedIntParameter maxReservoirAge = new(60, 1, 255);
 

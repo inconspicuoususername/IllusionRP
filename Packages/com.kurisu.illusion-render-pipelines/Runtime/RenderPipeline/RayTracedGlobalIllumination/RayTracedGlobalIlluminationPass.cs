@@ -217,6 +217,7 @@ namespace Illusion.Rendering
             internal TextureHandle PreviousConfidence;
             internal float ConfidenceScale;
             internal float ConfidenceRecovery;
+            internal float ConfidenceFloor;
             internal bool Checkerboard;
             internal RayTracedGIView View;
             internal float DenoisingRange;
@@ -488,7 +489,7 @@ namespace Illusion.Rendering
                     sensitivity > 0.0f ? ResamplingShift / sensitivity : 0.0f);
                 // Resampling drops what the light left behind within these frames.
                 float sweep = _scene.Lights.SpotSweep(4) * Mathf.Deg2Rad;
-                constants.FootprintLightSweep = new Vector4(Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + sweep, Mathf.PI)), 0.0f, 0.0f, 0.0f);
+                constants.FootprintLightSweep = new Vector4(Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + sweep, Mathf.PI)), Mathf.Max(1, volume.lightChangeMinHistory.value / 2), 0.0f, 0.0f);
             }
             var motion = screenMotion ? resourceData.motionVectorColor : renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
             constants.ReblurHitDistParams = new Vector4(3.0f, 0.1f, 20.0f, 0.0f);
@@ -629,6 +630,7 @@ namespace Illusion.Rendering
                     // A pixel keeps the frames over which the footprint shifts by ConfidenceShift as it sees it.
                     passData.ConfidenceScale = confidence && sensitivity > 0.0f
                         ? ConfidenceShift / (sensitivity * Mathf.Min(DenoiserFrames, denoiserFrames)) : 0.0f;
+                    passData.ConfidenceFloor = Mathf.Min(1.0f, volume.lightChangeMinHistory.value / (float)Mathf.Min(DenoiserFrames, denoiserFrames));
                     passData.Checkerboard = checkerboard;
                     passData.View = constants.View;
                     passData.DenoisingRange = denoisingRange;
@@ -663,6 +665,7 @@ namespace Illusion.Rendering
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceScale, data.ConfidenceScale);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIPreviousConfidence, data.PreviousConfidence);
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceRecovery, data.ConfidenceRecovery);
+                        cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceFloor, data.ConfidenceFloor);
                         cmd.SetComputeIntParam(data.Shader, ShaderIDs._RayTracedGICheckerboard, data.Checkerboard ? 1 : 0);
                         SetViewDepth(cmd, data.Shader, data.View);
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIDenoisingRange, data.DenoisingRange);
@@ -1411,6 +1414,7 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIConfidence = Shader.PropertyToID("_RayTracedGIConfidence");
             public static readonly int _RayTracedGIPreviousConfidence = Shader.PropertyToID("_RayTracedGIPreviousConfidence");
             public static readonly int _RayTracedGIConfidenceRecovery = Shader.PropertyToID("_RayTracedGIConfidenceRecovery");
+            public static readonly int _RayTracedGIConfidenceFloor = Shader.PropertyToID("_RayTracedGIConfidenceFloor");
             public static readonly int _RayTracedGIConfidenceScale = Shader.PropertyToID("_RayTracedGIConfidenceScale");
             public static readonly int _RayTracedGICheckerboard = Shader.PropertyToID("_RayTracedGICheckerboard");
             public static readonly int u_SpecularLighting = Shader.PropertyToID("u_SpecularLighting");

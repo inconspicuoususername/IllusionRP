@@ -154,6 +154,8 @@ RWTexture2D<float> _RayTracedGIConfidence;
 Texture2D<float> _RayTracedGIPreviousConfidence;
 // The share of its history a pixel gains back per frame.
 float _RayTracedGIConfidenceRecovery;
+// The share of its history every pixel keeps: with less, the denoiser shows the noise of single frames.
+float _RayTracedGIConfidenceFloor;
 // The share of the denoiser's history a pixel keeps is this over its footprint shift. Zero keeps all of it.
 float _RayTracedGIConfidenceScale;
 uint _RayTracedGICheckerboard;
@@ -174,7 +176,7 @@ float HistoryConfidence(uint2 pixel, float2 motion)
         }
     }
     float shift = change.y > 0.0 ? change.x / change.y : 0.0;
-    float confidence = shift > 0.0 ? saturate(_RayTracedGIConfidenceScale / shift) : 1.0;
+    float confidence = shift > 0.0 ? clamp(_RayTracedGIConfidenceScale / shift, _RayTracedGIConfidenceFloor, 1.0) : 1.0;
     // History cannot be older than the change that cut it, so it grows back a frame at a time. The pixel was as far
     // behind in the previous frame's confidence as it is ahead now.
     int2 previous = int2(pixel) - (center - int2(pixel));

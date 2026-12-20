@@ -51,7 +51,8 @@ struct RayTracedGIConstants
     // Its motion since the previous frame. x: turn in radians, y: distance moved, z: cosine of the half cone angle
     // widened by the turn, w: the shift of its pattern that a reservoir's history may span, zero for any.
     float4 footprintLightMotion;
-    // x: cosine of the half cone angle widened by its turns over the last frames.
+    // x: cosine of the half cone angle widened by its turns over the last frames, y: the fewest frames of history its
+    // motion leaves a reservoir.
     float4 footprintLightSweep;
 };
 
