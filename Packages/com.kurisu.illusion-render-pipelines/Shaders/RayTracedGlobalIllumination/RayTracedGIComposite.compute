@@ -148,6 +148,40 @@ RWTexture2D<float4> _RayTracedGINormalRoughness;
 Texture2D<float2> _RayTracedGIMotion;
 RWTexture2D<float4> _RayTracedGIMotionVectors;
 float _RayTracedGIDenoisingRange;
+// x: the footprint shift and y: the weight of every reservoir's sample, from final shading.
+Texture2D<float2> _RayTracedGILightChange;
+RWTexture2D<float> _RayTracedGIConfidence;
+Texture2D<float> _RayTracedGIPreviousConfidence;
+// The share of its history a pixel gains back per frame.
+float _RayTracedGIConfidenceRecovery;
+// The share of the denoiser's history a pixel keeps is this over its footprint shift. Zero keeps all of it.
+float _RayTracedGIConfidenceScale;
+uint _RayTracedGICheckerboard;
+
+// NRD reads the confidence where a pixel was in the previous frame, so this gathers around where that pixel is now.
+float HistoryConfidence(uint2 pixel, float2 motion)
+{
+    int2 center = int2(pixel) + int2(round(motion * float2(_RayTracedGITextureSize) / _RayTracedGITextureScale));
+    float2 change = 0.0;
+    for (int y = -2; y <= 2; y++)
+    {
+        for (int x = -2; x <= 2; x++)
+        {
+            int2 tap = clamp(center + int2(x, y) * 4, 0, int2(_RayTracedGISize) - 1);
+            if (_RayTracedGICheckerboard != 0)
+                tap.x >>= 1;
+            change += _RayTracedGILightChange.Load(int3(tap, 0));
+        }
+    }
+    float shift = change.y > 0.0 ? change.x / change.y : 0.0;
+    float confidence = shift > 0.0 ? saturate(_RayTracedGIConfidenceScale / shift) : 1.0;
+    // History cannot be older than the change that cut it, so it grows back a frame at a time. The pixel was as far
+    // behind in the previous frame's confidence as it is ahead now.
+    int2 previous = int2(pixel) - (center - int2(pixel));
+    if (all(previous >= 0) && all(previous < int2(_RayTracedGISize)))
+        confidence = min(confidence, _RayTracedGIPreviousConfidence.Load(int3(previous, 0)) + _RayTracedGIConfidenceRecovery);
+    return confidence;
+}
 
 // The NRD guides: view-space Z of the camera matrices (negative in front of a Unity camera), packed normal and roughness,
 // and the URP motion vectors, or zero motion when NRD derives the camera motion from the matrices.
@@ -164,5 +198,7 @@ void PrepareGuides(uint3 id : SV_DispatchThreadID)
     float roughness = 1.0 - _RayTracedGIForwardGBuffer.Load(int3(texel, 0)).r;
     _RayTracedGIViewZ[id.xy] = valid ? -ViewDepth(texel, deviceDepth) : -2.0 * _RayTracedGIDenoisingRange;
     _RayTracedGINormalRoughness[id.xy] = NRD_FrontEnd_PackNormalAndRoughness(valid ? normalize(normal) : float3(0.0, 0.0, 1.0), roughness, 0.0);
-    _RayTracedGIMotionVectors[id.xy] = float4(_RayTracedGIMotion.Load(int3(texel, 0)), 0.0, 0.0);
+    float2 motion = _RayTracedGIMotion.Load(int3(texel, 0));
+    _RayTracedGIMotionVectors[id.xy] = float4(motion, 0.0, 0.0);
+    _RayTracedGIConfidence[id.xy] = _RayTracedGIConfidenceScale > 0.0 ? HistoryConfidence(id.xy, motion) : 1.0;
 }

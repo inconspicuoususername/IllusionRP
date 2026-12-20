@@ -53,6 +53,11 @@ void RayGen()
         // This is to avoid to die a bunch of GI reservoirs at once at a disoccluded area.
         tParams.maxReservoirAge = g_Const.restirGI.temporalResamplingParams.maxReservoirAge * (0.5 + RTXDI_GetNextRandom(rng) * 0.5);
 
+        // @IllusionRP: less history where the footprint light's pattern moved.
+        const int2 previousPixel = int2(round(float2(pixelPosition) + motionVector.xy));
+        tParams.maxHistoryLength = RayTracedGIHistoryLimit(previousPixel, tParams.maxHistoryLength);
+        tParams.maxReservoirAge = RayTracedGIHistoryLimit(previousPixel, tParams.maxReservoirAge);
+
         reservoir = RTXDI_GITemporalResampling(pixelPosition, primarySurface, motionVector, g_Const.restirGI.bufferIndices.temporalResamplingInputBufferIndex, reservoir, rng, g_Const.runtimeParams, g_Const.restirGI.reservoirBufferParams, tParams);
     }
 

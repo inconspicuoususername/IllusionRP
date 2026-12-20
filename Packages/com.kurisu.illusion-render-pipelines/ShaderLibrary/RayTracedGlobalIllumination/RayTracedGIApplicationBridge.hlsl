@@ -13,6 +13,9 @@
 RaytracingAccelerationStructure SceneBVH;
 RWTexture2D<float4> u_DiffuseLighting;
 RWTexture2D<float4> u_SpecularLighting;
+RWTexture2D<float2> u_LightChange;
+// What final shading wrote there in the previous frame.
+Texture2D<float2> t_LightChange;
 Texture2D<float4> t_RayTracedGIPreIntegratedFGD;
 SamplerState s_RayTracedGI_linear_clamp_sampler;
 
@@ -251,6 +254,48 @@ bool RAB_GetConservativeVisibility(RAB_Surface surface, float3 samplePosition)
 bool RAB_GetTemporalConservativeVisibility(RAB_Surface currentSurface, RAB_Surface previousSurface, float3 samplePosition)
 {
     return RAB_GetConservativeVisibility(currentSurface, samplePosition);
+}
+
+// How far the footprint light's pattern moved at a sample since the previous frame, as the angle the receiver sees it
+// move by. The largest value for a sample the light pointed at in the last frames but no longer does, which may hold
+// light that is gone, and zero for a sample the light does not reach.
+#define RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT 4.0
+float RayTracedGIFootprintShift(float3 receiverPosition, float3 samplePosition)
+{
+    const float4 motion = g_Const.footprintLightMotion;
+    if (g_Const.footprintLightAxisCos.w >= 1.0 || motion.w <= 0.0)
+        return 0.0;
+    const float3 fromLight = samplePosition - g_Const.footprintLightPositionRange.xyz;
+    const float lightDistance = length(fromLight);
+    const float cosAxis = dot(fromLight, g_Const.footprintLightAxisCos.xyz);
+    if (lightDistance > g_Const.footprintLightPositionRange.w || cosAxis < lightDistance * g_Const.footprintLightSweep.x)
+        return 0.0;
+    if (cosAxis < lightDistance * g_Const.footprintLightAxisCos.w)
+        return RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT;
+    return min((motion.x * lightDistance + motion.y) / max(distance(receiverPosition, samplePosition), 1e-3), RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT);
+}
+
+// The frames of history resampling keeps at a pixel: those over which the footprint light's pattern shifted by the
+// allowed angle, for the samples that final shading used around the pixel in the previous frame. Taken from the
+// neighbourhood, as a limit that follows the pixel's own sample would bias the estimate.
+uint RayTracedGIHistoryLimit(int2 previousPixel, uint limit)
+{
+    if (g_Const.footprintLightMotion.w <= 0.0)
+        return limit;
+    float2 change = 0.0;
+    for (int y = -1; y <= 1; y++)
+    {
+        for (int x = -1; x <= 1; x++)
+        {
+            int2 tap = clamp(previousPixel + int2(x, y) * 6, 0, int2(g_Const.view.viewportSize) - 1);
+            if (g_Const.runtimeParams.activeCheckerboardField != 0)
+                tap.x >>= 1;
+            change += t_LightChange.Load(int3(tap, 0));
+        }
+    }
+    if (change.x <= 0.0)
+        return limit;
+    return min(limit, uint(clamp(g_Const.footprintLightMotion.w * change.y / change.x, 1.0, 255.0)));
 }
 
 // Screen motion from the motion vectors when the camera has them, otherwise from the previous camera; the depth change

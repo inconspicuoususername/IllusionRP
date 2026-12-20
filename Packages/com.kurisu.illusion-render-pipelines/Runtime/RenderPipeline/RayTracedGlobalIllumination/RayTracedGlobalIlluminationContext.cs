@@ -85,6 +85,18 @@ namespace Illusion.Rendering
 
         public RTHandle MotionVectors { get; private set; }
 
+        /// <summary>
+        /// Final shading's footprint shift and weight per reservoir.
+        /// </summary>
+        public RTHandle LightChange { get; private set; }
+        /// <summary>
+        /// The share of its history the denoiser keeps per pixel.
+        /// </summary>
+        public RTHandle Confidence { get; private set; }
+        public RTHandle PreviousConfidence { get; private set; }
+
+        public void SwapConfidence() => (Confidence, PreviousConfidence) = (PreviousConfidence, Confidence);
+
         public RTHandle DenoisedDiffuse { get; private set; }
 
         public RTHandle DenoisedSpecular { get; private set; }
@@ -154,6 +166,7 @@ namespace Illusion.Rendering
             SecondarySurfaces = new GraphicsBuffer(GraphicsBuffer.Target.Structured, pitch, SecondarySurfaceStride) { name = "RayTracedGISecondarySurfaces" };
             DiffuseLighting = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDiffuseLighting");
             SpecularLighting = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGISpecularLighting");
+            LightChange = Alloc(GraphicsFormat.R16G16_SFloat, "_RayTracedGILightChange");
             PreviousDepth = Alloc(GraphicsFormat.R32_SFloat, "_RayTracedGIPreviousDepth");
             PreviousNormalRoughness = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIPreviousNormalRoughness");
             FrameIndex = 0;
@@ -174,6 +187,8 @@ namespace Illusion.Rendering
             ViewZ = Alloc(GraphicsFormat.R32_SFloat, "_RayTracedGIViewZ");
             NormalRoughness = Alloc(GraphicsFormat.A2B10G10R10_UNormPack32, "_RayTracedGINormalRoughness");
             MotionVectors = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIMotionVectors");
+            Confidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGIConfidence");
+            PreviousConfidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGIPreviousConfidence");
             DenoisedDiffuse = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDenoisedDiffuse");
             if (specular)
                 DenoisedSpecular = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDenoisedSpecular");
@@ -184,11 +199,15 @@ namespace Illusion.Rendering
             RTHandles.Release(ViewZ);
             RTHandles.Release(NormalRoughness);
             RTHandles.Release(MotionVectors);
+            RTHandles.Release(Confidence);
+            RTHandles.Release(PreviousConfidence);
             RTHandles.Release(DenoisedDiffuse);
             RTHandles.Release(DenoisedSpecular);
             ViewZ = null;
             NormalRoughness = null;
             MotionVectors = null;
+            Confidence = null;
+            PreviousConfidence = null;
             DenoisedDiffuse = null;
             DenoisedSpecular = null;
         }
@@ -197,6 +216,15 @@ namespace Illusion.Rendering
         /// Returns whether the previous frame's receivers and reservoirs may be reused: the camera rendered recently, did
         /// not cut, and the estimate kept its definition.
         /// </summary>
+        /// <summary>
+        /// The frames of history that the lights' changes leave valid.
+        /// </summary>
+        public int LightHistoryFrames;
+        /// <summary>
+        /// The same without the motion of the brightest spot, which is followed per sample and per pixel instead.
+        /// </summary>
+        public int OtherLightHistoryFrames;
+
         public bool BeginFrame(Transform camera, int settingsHash, float cutDistance)
         {
             bool valid = _hasHistory
@@ -264,6 +292,7 @@ namespace Illusion.Rendering
             ReleaseDenoiserTargets();
             Reservoirs?.Release();
             SecondarySurfaces?.Release();
+            RTHandles.Release(LightChange);
             RTHandles.Release(DiffuseLighting);
             RTHandles.Release(SpecularLighting);
             RTHandles.Release(Accumulation);
@@ -272,6 +301,7 @@ namespace Illusion.Rendering
             RTHandles.Release(PreviousNormalRoughness);
             Reservoirs = null;
             SecondarySurfaces = null;
+            LightChange = null;
             DiffuseLighting = null;
             SpecularLighting = null;
             Accumulation = null;

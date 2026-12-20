@@ -145,6 +145,8 @@ namespace Illusion.Rendering
         public uint Pad3;
         public Vector4 FootprintLightPositionRange;
         public Vector4 FootprintLightAxisCos;
+        public Vector4 FootprintLightMotion;
+        public Vector4 FootprintLightSweep;
 
         public static readonly int Stride = Marshal.SizeOf<RayTracedGIConstants>();
     }

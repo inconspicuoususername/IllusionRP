@@ -29,6 +29,12 @@ namespace Illusion.Rendering
         // History lasts as long as a light takes to move this share of its footprint.
         private const float HistoryFootprint = 1.0f / 16.0f;
         private const int MaxHistoryFrames = 64;
+        // The frames both denoisers accumulate at most.
+        private const int DenoiserFrames = 30;
+        // The footprint shift, in radians as a pixel sees it, that the pixel's denoiser history may span.
+        private const float ConfidenceShift = 1.0f / 128.0f;
+        // The same for the history of a reservoir.
+        private const float ResamplingShift = 1.0f / 32.0f;
 
         private const float RayBias = 0.001f;
 
@@ -175,6 +181,7 @@ namespace Illusion.Rendering
             internal TextureHandle Exposure;
             internal TextureHandle DiffuseLighting;
             internal TextureHandle SpecularLighting;
+            internal TextureHandle LightChange;
             internal TextureHandle PreviousDepth;
             internal TextureHandle PreviousNormalRoughness;
             internal TextureHandle Motion;
@@ -205,6 +212,12 @@ namespace Illusion.Rendering
             internal TextureHandle ViewZ;
             internal TextureHandle NormalRoughness;
             internal TextureHandle MotionVectors;
+            internal TextureHandle LightChange;
+            internal TextureHandle Confidence;
+            internal TextureHandle PreviousConfidence;
+            internal float ConfidenceScale;
+            internal float ConfidenceRecovery;
+            internal bool Checkerboard;
             internal RayTracedGIView View;
             internal float DenoisingRange;
             internal int Width;
@@ -441,10 +454,17 @@ namespace Illusion.Rendering
             bool historyValid = context.BeginFrame(camera.transform, HashCode.Combine(HashCode.Combine(mode, settings.layerMask.value, denoiserType, halfResolution, checkerboard, volume.radianceClamp.value, specular, radianceCache), context.InlineGeneration),
                 _rendererData.ScaleWorldDistance(CutDistance));
             uint frameIndex = context.FrameIndex;
-            float lightChange = _scene.Lights.Change * volume.lightChangeSensitivity.value;
-            int historyFrames = lightChange > 0.0f
-                ? Mathf.Clamp(Mathf.FloorToInt(HistoryFootprint / lightChange), 1, MaxHistoryFrames) : MaxHistoryFrames;
-            var constants = BuildConstants(camera, worldToView, projection, volume, mode, context, historyFrames,
+            float sensitivity = volume.lightChangeSensitivity.value;
+            // History cannot be older than the change that cut it, so it grows back a frame at a time.
+            int historyFrames = context.LightHistoryFrames = Mathf.Min(HistoryFrames(_scene.Lights.Change * sensitivity), context.LightHistoryFrames + 1);
+            var spot = !offscreenCapture && volume.spotFootprintSampling.value ? _scene.Lights.BrightestSpot : null;
+            // Resampling follows the footprint light's motion per sample, and a denoiser with confidence per pixel, so
+            // only the other changes shorten all of their history.
+            int otherFrames = context.OtherLightHistoryFrames = Mathf.Min(HistoryFrames(_scene.Lights.ChangeExceptSpotMotion * sensitivity), context.OtherLightHistoryFrames + 1);
+            int resamplingFrames = spot ? otherFrames : historyFrames;
+            bool confidence = denoise && spot && _denoiser.UsesConfidence;
+            int denoiserFrames = confidence ? otherFrames : historyFrames;
+            var constants = BuildConstants(camera, worldToView, projection, volume, mode, context, resamplingFrames,
                 !offscreenCapture && historyValid, width, height, new Vector4(textureWidth, textureHeight, scale, 0.0f));
             // As in the RTXDI sample's black checkerboard mode, the active field alternates every frame.
             constants.RuntimeParams.ActiveCheckerboardField = !checkerboard ? 0u : (frameIndex & 1u) != 0 ? 1u : 2u;
@@ -454,7 +474,6 @@ namespace Illusion.Rendering
             constants.MotionVectors = screenMotion ? 1u : 0u;
             constants.Specular = specular ? 1u : 0u;
             constants.RadianceClamp = volume.radianceClamp.value;
-            var spot = !offscreenCapture && volume.spotFootprintSampling.value ? _scene.Lights.BrightestSpot : null;
             constants.FootprintLightAxisCos = new Vector4(0.0f, 0.0f, 1.0f, 2.0f);
             if (spot)
             {
@@ -463,6 +482,13 @@ namespace Illusion.Rendering
                 Vector3 position = spotTransform.position;
                 constants.FootprintLightPositionRange = new Vector4(position.x, position.y, position.z, spot.range);
                 constants.FootprintLightAxisCos = new Vector4(axis.x, axis.y, axis.z, Mathf.Cos(0.5f * spot.spotAngle * Mathf.Deg2Rad));
+                float turn = Vector3.Angle(_scene.Lights.SpotPreviousForward, axis) * Mathf.Deg2Rad;
+                constants.FootprintLightMotion = new Vector4(turn, Vector3.Distance(_scene.Lights.SpotPreviousPosition, position),
+                    Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + turn, Mathf.PI)),
+                    sensitivity > 0.0f ? ResamplingShift / sensitivity : 0.0f);
+                // Resampling drops what the light left behind within these frames.
+                float sweep = _scene.Lights.SpotSweep(4) * Mathf.Deg2Rad;
+                constants.FootprintLightSweep = new Vector4(Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + sweep, Mathf.PI)), 0.0f, 0.0f, 0.0f);
             }
             var motion = screenMotion ? resourceData.motionVectorColor : renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
             constants.ReblurHitDistParams = new Vector4(3.0f, 0.1f, 20.0f, 0.0f);
@@ -507,6 +533,7 @@ namespace Illusion.Rendering
                 passData.Exposure = exposure;
                 passData.DiffuseLighting = diffuseLighting;
                 passData.SpecularLighting = renderGraph.ImportTexture(context.SpecularLighting);
+                passData.LightChange = renderGraph.ImportTexture(context.LightChange);
                 passData.PreviousDepth = renderGraph.ImportTexture(context.PreviousDepth);
                 passData.PreviousNormalRoughness = renderGraph.ImportTexture(context.PreviousNormalRoughness);
                 passData.Motion = motion;
@@ -519,6 +546,7 @@ namespace Illusion.Rendering
                 builder.UseTexture(passData.Exposure);
                 builder.UseTexture(passData.DiffuseLighting, AccessFlags.Write);
                 builder.UseTexture(passData.SpecularLighting, AccessFlags.Write);
+                builder.UseTexture(passData.LightChange, AccessFlags.ReadWrite);
                 builder.UseTexture(passData.PreviousDepth);
                 builder.UseTexture(passData.PreviousNormalRoughness);
                 builder.UseTexture(passData.Motion);
@@ -593,6 +621,15 @@ namespace Illusion.Rendering
                     passData.ViewZ = renderGraph.ImportTexture(context.ViewZ);
                     passData.NormalRoughness = renderGraph.ImportTexture(context.NormalRoughness);
                     passData.MotionVectors = renderGraph.ImportTexture(context.MotionVectors);
+                    passData.LightChange = renderGraph.ImportTexture(context.LightChange);
+                    context.SwapConfidence();
+                    passData.Confidence = renderGraph.ImportTexture(context.Confidence);
+                    passData.PreviousConfidence = renderGraph.ImportTexture(context.PreviousConfidence);
+                    passData.ConfidenceRecovery = historyValid ? 1.0f / Mathf.Min(DenoiserFrames, denoiserFrames) : 1.0f;
+                    // A pixel keeps the frames over which the footprint shifts by ConfidenceShift as it sees it.
+                    passData.ConfidenceScale = confidence && sensitivity > 0.0f
+                        ? ConfidenceShift / (sensitivity * Mathf.Min(DenoiserFrames, denoiserFrames)) : 0.0f;
+                    passData.Checkerboard = checkerboard;
                     passData.View = constants.View;
                     passData.DenoisingRange = denoisingRange;
                     passData.Width = width;
@@ -605,6 +642,9 @@ namespace Illusion.Rendering
                     builder.UseTexture(passData.ViewZ, AccessFlags.WriteAll);
                     builder.UseTexture(passData.NormalRoughness, AccessFlags.WriteAll);
                     builder.UseTexture(passData.MotionVectors, AccessFlags.WriteAll);
+                    builder.UseTexture(passData.LightChange);
+                    builder.UseTexture(passData.Confidence, AccessFlags.WriteAll);
+                    builder.UseTexture(passData.PreviousConfidence);
                     builder.AllowPassCulling(false);
 
                     builder.SetRenderFunc(static (GuidesPassData data, ComputeGraphContext graphContext) =>
@@ -618,6 +658,12 @@ namespace Illusion.Rendering
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIViewZ, data.ViewZ);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGINormalRoughness, data.NormalRoughness);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIMotionVectors, data.MotionVectors);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGILightChange, data.LightChange);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIConfidence, data.Confidence);
+                        cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceScale, data.ConfidenceScale);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIPreviousConfidence, data.PreviousConfidence);
+                        cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceRecovery, data.ConfidenceRecovery);
+                        cmd.SetComputeIntParam(data.Shader, ShaderIDs._RayTracedGICheckerboard, data.Checkerboard ? 1 : 0);
                         SetViewDepth(cmd, data.Shader, data.View);
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIDenoisingRange, data.DenoisingRange);
                         cmd.SetComputeIntParams(data.Shader, ShaderIDs._RayTracedGISize, data.Width, data.Height);
@@ -645,7 +691,8 @@ namespace Illusion.Rendering
                     Denoiser = denoiserType,
                     Checkerboard = checkerboard,
                     FrameIndex = frameIndex,
-                    MaxAccumulatedFrames = historyFrames
+                    MaxAccumulatedFrames = denoiserFrames,
+                    Confidence = context.Confidence
                 }, offscreenCapture || !historyValid);
                 compositeInput = renderGraph.ImportTexture(context.DenoisedDiffuse);
                 if (specular)
@@ -822,6 +869,11 @@ namespace Illusion.Rendering
         }
 #endif
 
+        private static int HistoryFrames(float lightChange)
+        {
+            return lightChange > 0.0f ? Mathf.Clamp(Mathf.FloorToInt(HistoryFootprint / lightChange), 1, MaxHistoryFrames) : MaxHistoryFrames;
+        }
+
         private static void SetTextureScale(ComputeCommandBuffer cmd, ComputeShader shader, Vector4 textureSizeAndScale)
         {
             cmd.SetComputeIntParam(shader, ShaderIDs._RayTracedGITextureScale, (int)textureSizeAndScale.z);
@@ -996,6 +1048,8 @@ namespace Illusion.Rendering
             BindResampling(cmd, resampling, data);
             resampling.SetTexture(cmd, ShaderIDs.u_DiffuseLighting, data.DiffuseLighting);
             resampling.SetTexture(cmd, ShaderIDs.u_SpecularLighting, data.SpecularLighting);
+            resampling.SetTexture(cmd, ShaderIDs.u_LightChange, data.LightChange);
+            resampling.SetTexture(cmd, ShaderIDs.t_LightChange, data.LightChange);
             resampling.SetTexture(cmd, ShaderIDs.t_RayTracedGIPreIntegratedFGD, data.Scene.Resources.GetFGD(cmd));
             dispatch.Dispatch(cmd, data.DispatchWidth, data.Height);
         }
@@ -1351,6 +1405,14 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIDebugView = Shader.PropertyToID("_RayTracedGIDebugView");
             public static readonly int u_GIReservoirs = Shader.PropertyToID("u_GIReservoirs");
             public static readonly int u_DiffuseLighting = Shader.PropertyToID("u_DiffuseLighting");
+            public static readonly int u_LightChange = Shader.PropertyToID("u_LightChange");
+            public static readonly int t_LightChange = Shader.PropertyToID("t_LightChange");
+            public static readonly int _RayTracedGILightChange = Shader.PropertyToID("_RayTracedGILightChange");
+            public static readonly int _RayTracedGIConfidence = Shader.PropertyToID("_RayTracedGIConfidence");
+            public static readonly int _RayTracedGIPreviousConfidence = Shader.PropertyToID("_RayTracedGIPreviousConfidence");
+            public static readonly int _RayTracedGIConfidenceRecovery = Shader.PropertyToID("_RayTracedGIConfidenceRecovery");
+            public static readonly int _RayTracedGIConfidenceScale = Shader.PropertyToID("_RayTracedGIConfidenceScale");
+            public static readonly int _RayTracedGICheckerboard = Shader.PropertyToID("_RayTracedGICheckerboard");
             public static readonly int u_SpecularLighting = Shader.PropertyToID("u_SpecularLighting");
             public static readonly int _RayTracedGIDiffuse = Shader.PropertyToID("_RayTracedGIDiffuse");
             public static readonly int _RayTracedGIAccumulation = Shader.PropertyToID("_RayTracedGIAccumulation");

@@ -29,6 +29,29 @@ namespace Illusion.Rendering.PathTracing
         /// </summary>
         public float Change { get; private set; }
         /// <summary>
+        /// <see cref="Change"/> without the motion of <see cref="BrightestSpot"/>.
+        /// </summary>
+        public float ChangeExceptSpotMotion { get; private set; }
+        /// <summary>
+        /// Where <see cref="BrightestSpot"/> was in the previous frame.
+        /// </summary>
+        public Vector3 SpotPreviousPosition { get; private set; }
+        public Vector3 SpotPreviousForward { get; private set; }
+        private readonly float[] _spotTurns = new float[8];
+        private int _spotTurn;
+        private EntityId _spotTurnLight;
+
+        /// <summary>
+        /// How far <see cref="BrightestSpot"/> turned over the last frames, in degrees.
+        /// </summary>
+        public float SpotSweep(int frames)
+        {
+            float sweep = 0.0f;
+            for (int i = 0; i < Mathf.Min(frames, _spotTurns.Length); i++)
+                sweep += _spotTurns[(_spotTurn - i + _spotTurns.Length) % _spotTurns.Length];
+            return sweep;
+        }
+        /// <summary>
         /// The spot light with the highest intensity, or null.
         /// </summary>
         public Light BrightestSpot { get; private set; }
@@ -38,8 +61,9 @@ namespace Illusion.Rendering.PathTracing
 
         private struct LightState
         {
-            public Vector3 Position, Forward;
+            public Vector3 Position, Forward, PreviousPosition, PreviousForward;
             public Color Color;
+            public float Motion;
             public int Frame;
         }
         private int _collectedFrame = -1;
@@ -65,13 +89,15 @@ namespace Illusion.Rendering.PathTracing
             bool renderingLayers = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset { useRenderingLayers: true };
             Light brightest = null;
             BrightestSpot = null;
-            bool track = _trackedFrame != PathTracingFrame.Index;
+            // Once per frame: every camera of the frame sees the same change, whichever renders first.
+            bool track = _trackedFrame != Time.frameCount;
             if (track) Change = 0.0f;
+            float fade = 0.0f;
             foreach (var light in _sceneLights)
             {
                 if (!light.isActiveAndEnabled || light.intensity <= 0)
                     continue;
-                if (track) Change = Mathf.Max(Change, Track(light));
+                if (track) Change = Mathf.Max(Change, Track(light, ref fade));
                 uint target = (uint)Targets.Count;
                 switch (light.type)
                 {
@@ -126,22 +152,42 @@ namespace Illusion.Rendering.PathTracing
             if (!track) return;
             // A light that went out changes all of its footprint.
             foreach (var state in _states)
-                if (state.Value.Frame != PathTracingFrame.Index) _staleStates.Add(state.Key);
+                if (state.Value.Frame != Time.frameCount) _staleStates.Add(state.Key);
             foreach (var id in _staleStates) _states.Remove(id);
-            if (_staleStates.Count > 0 && _trackedFrame >= 0) Change = 1.0f;
+            if (_staleStates.Count > 0 && _trackedFrame >= 0) Change = fade = 1.0f;
             _staleStates.Clear();
-            _trackedFrame = PathTracingFrame.Index;
+            ChangeExceptSpotMotion = fade;
+            EntityId spot = BrightestSpot ? BrightestSpot.GetEntityId() : default;
+            foreach (var state in _states)
+            {
+                if (BrightestSpot && state.Key == spot)
+                {
+                    SpotPreviousPosition = state.Value.PreviousPosition;
+                    SpotPreviousForward = state.Value.PreviousForward;
+                }
+                else
+                {
+                    ChangeExceptSpotMotion = Mathf.Max(ChangeExceptSpotMotion, state.Value.Motion);
+                }
+            }
+            if (spot != _spotTurnLight)
+                System.Array.Clear(_spotTurns, 0, _spotTurns.Length);
+            _spotTurnLight = spot;
+            _spotTurn = (_spotTurn + 1) % _spotTurns.Length;
+            _spotTurns[_spotTurn] = BrightestSpot ? Vector3.Angle(SpotPreviousForward, BrightestSpot.transform.forward) : 0.0f;
+            _trackedFrame = Time.frameCount;
         }
 
         // A spot's footprint is as wide as its cone, so a turn counts relative to the cone angle; a move counts relative
         // to a quarter of the range.
-        private float Track(Light light)
+        private float Track(Light light, ref float maxFade)
         {
             var transform = light.transform;
             var state = new LightState
             {
                 Position = transform.position, Forward = transform.forward,
-                Color = light.color * light.intensity, Frame = PathTracingFrame.Index
+                PreviousPosition = transform.position, PreviousForward = transform.forward,
+                Color = light.color * light.intensity, Frame = Time.frameCount
             };
             float change = _trackedFrame >= 0 ? 1.0f : 0.0f;
             if (_states.TryGetValue(light.GetEntityId(), out var previous))
@@ -155,6 +201,14 @@ namespace Illusion.Rendering.PathTracing
                 float fade = brightest > 0.0f
                     ? Mathf.Max(Mathf.Abs(difference.r), Mathf.Abs(difference.g), Mathf.Abs(difference.b)) / brightest : 0.0f;
                 change = Mathf.Min(1.0f, Mathf.Max(move, turn, fade));
+                state.PreviousPosition = previous.Position;
+                state.PreviousForward = previous.Forward;
+                state.Motion = Mathf.Min(1.0f, Mathf.Max(move, turn));
+                maxFade = Mathf.Max(maxFade, Mathf.Min(1.0f, fade));
+            }
+            else
+            {
+                maxFade = Mathf.Max(maxFade, change);
             }
             _states[light.GetEntityId()] = state;
             return change;

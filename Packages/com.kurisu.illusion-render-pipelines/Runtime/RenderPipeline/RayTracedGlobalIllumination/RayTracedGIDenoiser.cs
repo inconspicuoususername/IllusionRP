@@ -28,11 +28,17 @@ namespace Illusion.Rendering
         /// The most frames the denoiser accumulates. Fewer while lights change.
         /// </summary>
         public int MaxAccumulatedFrames;
+        /// <summary>
+        /// The share of that history each pixel keeps, for a denoiser with <see cref="IRayTracedGIDenoiser.UsesConfidence"/>.
+        /// </summary>
+        public RTHandle Confidence;
     }
 
     internal interface IRayTracedGIDenoiser : IDisposable
     {
         bool IsAvailable { get; }
+
+        bool UsesConfidence { get; }
 
         void Record(RenderGraph renderGraph, Camera camera, in RayTracedGIDenoiserInputs inputs, bool resetHistory);
 

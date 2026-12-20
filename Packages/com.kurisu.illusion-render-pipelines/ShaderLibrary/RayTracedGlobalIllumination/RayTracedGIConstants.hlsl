@@ -48,6 +48,11 @@ struct RayTracedGIConstants
     float4 footprintLightPositionRange;
     // xyz: axis, w: cosine of the half cone angle, above 1 without such a light.
     float4 footprintLightAxisCos;
+    // Its motion since the previous frame. x: turn in radians, y: distance moved, z: cosine of the half cone angle
+    // widened by the turn, w: the shift of its pattern that a reservoir's history may span, zero for any.
+    float4 footprintLightMotion;
+    // x: cosine of the half cone angle widened by its turns over the last frames.
+    float4 footprintLightSweep;
 };
 
 StructuredBuffer<RayTracedGIConstants> t_RayTracedGIConstants;

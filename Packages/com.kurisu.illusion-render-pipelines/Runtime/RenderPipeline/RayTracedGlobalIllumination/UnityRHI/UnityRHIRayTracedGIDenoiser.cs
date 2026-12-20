@@ -50,6 +50,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.UnityRHI
 
         public bool IsAvailable => SystemInfo.graphicsDeviceType == GraphicsDeviceType.Direct3D12;
 
+        public bool UsesConfidence => false;
+
         public void Record(RenderGraph renderGraph, Camera camera, in RayTracedGIDenoiserInputs inputs, bool resetHistory)
         {
             if (_renderEvent == IntPtr.Zero)

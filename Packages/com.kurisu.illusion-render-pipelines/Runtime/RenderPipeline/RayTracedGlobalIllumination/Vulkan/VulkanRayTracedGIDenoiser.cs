@@ -37,6 +37,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
 
         public bool IsAvailable => NrdDenoiser.IsAvailable;
 
+        public bool UsesConfidence => true;
+
         public void Record(RenderGraph renderGraph, Camera camera, in RayTracedGIDenoiserInputs inputs, bool resetHistory)
         {
             EntityId id = camera.GetEntityId();
@@ -50,6 +52,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
             builder.UseTexture(renderGraph.ImportTexture(inputs.NormalRoughness));
             builder.UseTexture(renderGraph.ImportTexture(inputs.MotionVectors));
             builder.UseTexture(renderGraph.ImportTexture(inputs.Diffuse));
+            builder.UseTexture(renderGraph.ImportTexture(inputs.Confidence));
             builder.UseTexture(renderGraph.ImportTexture(inputs.Output), AccessFlags.WriteAll);
             if (inputs.Specular != null)
             {
@@ -134,6 +137,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                     common.rectSizePrev[1] = (ushort)_previousHeight;
                 }
                 common.denoisingRange = inputs.DenoisingRange;
+                common.isHistoryConfidenceAvailable = true;
                 common.accumulationMode = !_hasPrevious || resetHistory ? AccumulationMode.CLEAR_AND_RESTART : AccumulationMode.CONTINUE;
                 // The checkerboard field of NRD follows this frame index, so it must be the one the resampling passes use.
                 common.frameIndex = inputs.FrameIndex;
@@ -167,10 +171,12 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 data.AddResource(ResourceType.IN_NORMAL_ROUGHNESS, Native(ResourceType.IN_NORMAL_ROUGHNESS, inputs.NormalRoughness));
                 data.AddResource(ResourceType.IN_MV, Native(ResourceType.IN_MV, inputs.MotionVectors));
                 data.AddResource(ResourceType.IN_DIFF_RADIANCE_HITDIST, Native(ResourceType.IN_DIFF_RADIANCE_HITDIST, inputs.Diffuse));
+                data.AddResource(ResourceType.IN_DIFF_CONFIDENCE, Native(ResourceType.IN_DIFF_CONFIDENCE, inputs.Confidence));
                 data.AddResource(ResourceType.OUT_DIFF_RADIANCE_HITDIST, Native(ResourceType.OUT_DIFF_RADIANCE_HITDIST, inputs.Output));
                 if (specular)
                 {
                     data.AddResource(ResourceType.IN_SPEC_RADIANCE_HITDIST, Native(ResourceType.IN_SPEC_RADIANCE_HITDIST, inputs.Specular));
+                    data.AddResource(ResourceType.IN_SPEC_CONFIDENCE, Native(ResourceType.IN_SPEC_CONFIDENCE, inputs.Confidence));
                     data.AddResource(ResourceType.OUT_SPEC_RADIANCE_HITDIST, Native(ResourceType.OUT_SPEC_RADIANCE_HITDIST, inputs.SpecularOutput));
                 }
 
