@@ -148,7 +148,7 @@ RWTexture2D<float4> _RayTracedGINormalRoughness;
 Texture2D<float2> _RayTracedGIMotion;
 RWTexture2D<float4> _RayTracedGIMotionVectors;
 float _RayTracedGIDenoisingRange;
-// x: the footprint shift and y: the weight of every reservoir's sample, from final shading.
+// x: how much the direct light on every reservoir's history sample changed, y: the larger of its two irradiances.
 Texture2D<float2> _RayTracedGILightChange;
 RWTexture2D<float> _RayTracedGIConfidence;
 Texture2D<float> _RayTracedGIPreviousConfidence;
@@ -156,7 +156,8 @@ Texture2D<float> _RayTracedGIPreviousConfidence;
 float _RayTracedGIConfidenceRecovery;
 // The share of its history every pixel keeps: with less, the denoiser shows the noise of single frames.
 float _RayTracedGIConfidenceFloor;
-// The share of the denoiser's history a pixel keeps is this over its footprint shift. Zero keeps all of it.
+// The share of the denoiser's history a pixel keeps is this over the share of its samples' light that changed. Zero
+// keeps all of it.
 float _RayTracedGIConfidenceScale;
 uint _RayTracedGICheckerboard;
 
@@ -175,8 +176,8 @@ float HistoryConfidence(uint2 pixel, float2 motion)
             change += _RayTracedGILightChange.Load(int3(tap, 0));
         }
     }
-    float shift = change.y > 0.0 ? change.x / change.y : 0.0;
-    float confidence = shift > 0.0 ? clamp(_RayTracedGIConfidenceScale / shift, _RayTracedGIConfidenceFloor, 1.0) : 1.0;
+    float changed = change.y > 0.0 ? change.x / change.y : 0.0;
+    float confidence = changed > 0.0 ? clamp(_RayTracedGIConfidenceScale / changed, _RayTracedGIConfidenceFloor, 1.0) : 1.0;
     // History cannot be older than the change that cut it, so it grows back a frame at a time. The pixel was as far
     // behind in the previous frame's confidence as it is ahead now.
     int2 previous = int2(pixel) - (center - int2(pixel));

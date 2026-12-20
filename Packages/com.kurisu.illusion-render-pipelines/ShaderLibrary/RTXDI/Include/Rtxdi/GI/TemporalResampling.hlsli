@@ -154,6 +154,9 @@ RTXDI_GIReservoir RTXDI_GITemporalResampling(
             foundTemporalReservoir = false;
 
         temporalReservoir.weightSum *= jacobian;
+
+        // @IllusionRP: the application brings the sample's radiance up to date with its lights.
+        RAB_RelightGISample(temporalReservoir.position, temporalReservoir.normal, temporalReservoir.radiance);
         
         // Clamp history length
         temporalReservoir.M = min(temporalReservoir.M, tparams.maxHistoryLength);

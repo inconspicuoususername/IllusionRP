@@ -78,7 +78,6 @@ void RayGen()
     float3 diffuse = 0;
     float3 specular = 0;
     float hitDistance = 0;  // @IllusionRP
-    float2 lightChange = 0;  // @IllusionRP
 
     if (RTXDI_IsValidGIReservoir(reservoir))
     {
@@ -123,12 +122,7 @@ void RayGen()
             specular = brdf.specular * radiance;
         }
         specular = RayTracedGIDemodulateSpecular(primarySurface, specular);  // @IllusionRP: demodulated by the lobe's FGD
-        // @IllusionRP: the shift of the footprint light's pattern at the sample, weighted by what the sample contributes.
-        const float contribution = min(calcLuminance(diffuse + specular), 1e4);
-        lightChange = float2(contribution * RayTracedGIFootprintShift(primarySurface.worldPos, reservoir.position), contribution);
     }
-
-    u_LightChange[GlobalIndex] = lightChange;  // @IllusionRP
 
     // @IllusionRP: indirect lighting is the only signal, so this is the first pass, and the sample distance is its hit distance.
     StoreShadingOutput(GlobalIndex, pixelPosition,

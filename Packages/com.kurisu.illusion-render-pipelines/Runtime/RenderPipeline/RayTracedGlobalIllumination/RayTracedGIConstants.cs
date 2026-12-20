@@ -141,12 +141,10 @@ namespace Illusion.Rendering
         public Vector4 ReblurHitDistParams;
         public uint Specular;
         public float RadianceClamp;
-        public uint Pad2;
+        public uint RelightCount;
         public uint Pad3;
         public Vector4 FootprintLightPositionRange;
         public Vector4 FootprintLightAxisCos;
-        public Vector4 FootprintLightMotion;
-        public Vector4 FootprintLightSweep;
 
         public static readonly int Stride = Marshal.SizeOf<RayTracedGIConstants>();
     }

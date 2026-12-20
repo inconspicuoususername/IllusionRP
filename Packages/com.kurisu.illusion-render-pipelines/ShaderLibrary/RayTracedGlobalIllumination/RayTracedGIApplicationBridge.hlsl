@@ -14,8 +14,19 @@ RaytracingAccelerationStructure SceneBVH;
 RWTexture2D<float4> u_DiffuseLighting;
 RWTexture2D<float4> u_SpecularLighting;
 RWTexture2D<float2> u_LightChange;
-// What final shading wrote there in the previous frame.
-Texture2D<float2> t_LightChange;
+
+// A light in this and the previous frame. Must match TrackedLight in PathTracingLightCollector.cs.
+struct RayTracedGILight
+{
+    // w: 0 point, 1 spot, 2 directional.
+    float4 positionType;
+    float4 directionRange;
+    float4 colorCosOuter;
+    float4 previousPositionSoftness;
+    float4 previousDirection;
+    float4 previousColor;
+};
+StructuredBuffer<RayTracedGILight> t_RayTracedGILights;
 Texture2D<float4> t_RayTracedGIPreIntegratedFGD;
 SamplerState s_RayTracedGI_linear_clamp_sampler;
 
@@ -256,46 +267,91 @@ bool RAB_GetTemporalConservativeVisibility(RAB_Surface currentSurface, RAB_Surfa
     return RAB_GetConservativeVisibility(currentSurface, samplePosition);
 }
 
-// How far the footprint light's pattern moved at a sample since the previous frame, as the angle the receiver sees it
-// move by. The largest value for a sample the light pointed at in the last frames but no longer does, which may hold
-// light that is gone, and zero for a sample the light does not reach.
-#define RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT 4.0
-float RayTracedGIFootprintShift(float3 receiverPosition, float3 samplePosition)
+// Whether light travels between a point above a surface and a point a distance away.
+bool RayTracedGILightVisible(float3 origin, float3 direction, float distance)
 {
-    const float4 motion = g_Const.footprintLightMotion;
-    if (g_Const.footprintLightAxisCos.w >= 1.0 || motion.w <= 0.0)
-        return 0.0;
-    const float3 fromLight = samplePosition - g_Const.footprintLightPositionRange.xyz;
-    const float lightDistance = length(fromLight);
-    const float cosAxis = dot(fromLight, g_Const.footprintLightAxisCos.xyz);
-    if (lightDistance > g_Const.footprintLightPositionRange.w || cosAxis < lightDistance * g_Const.footprintLightSweep.x)
-        return 0.0;
-    if (cosAxis < lightDistance * g_Const.footprintLightAxisCos.w)
-        return RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT;
-    return min((motion.x * lightDistance + motion.y) / max(distance(receiverPosition, samplePosition), 1e-3), RAY_TRACED_GI_MAX_FOOTPRINT_SHIFT);
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = max(distance - g_Const.view.rayBias, 0.0);
+    IllusionPathPayload payload = PathTracingCreatePayload(PT_RAY_VISIBILITY, 0, 0.0, 0.0);
+    payload.hitT = 0.0;
+    payload.diffuseOpacity = PathTracingPackHalf4(float4(1.0, 1.0, 1.0, 0.0));
+    payload.parameters.x = 0xFFFFFFFFu;
+    TraceRay(SceneBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | PathTracingShadowRayFlags(payload.parameters.x), PT_INSTANCE_SHADOW, 0, 1, 0, ray, payload);
+    return payload.hitT < 0.0 && any(PathTracingUnpackHalf4(payload.diffuseOpacity).rgb > 0.0);
 }
 
-// The frames of history resampling keeps at a pixel: those over which the footprint light's pattern shifted by the
-// allowed angle, for the samples that final shading used around the pixel in the previous frame. Taken from the
-// neighbourhood, as a limit that follows the pixel's own sample would bias the estimate.
-uint RayTracedGIHistoryLimit(int2 previousPixel, uint limit)
+// The unshadowed irradiance of one state of a light on a surface point, with the way to the light.
+float3 RayTracedGILightIrradiance(RayTracedGILight light, float3 lightPosition, float3 lightDirection, float3 color,
+    float3 position, float3 normal, out float3 toLight, out float lightDistance)
 {
-    if (g_Const.footprintLightMotion.w <= 0.0)
-        return limit;
-    float2 change = 0.0;
-    for (int y = -1; y <= 1; y++)
+    if (light.positionType.w > 1.5)
     {
-        for (int x = -1; x <= 1; x++)
-        {
-            int2 tap = clamp(previousPixel + int2(x, y) * 6, 0, int2(g_Const.view.viewportSize) - 1);
-            if (g_Const.runtimeParams.activeCheckerboardField != 0)
-                tap.x >>= 1;
-            change += t_LightChange.Load(int3(tap, 0));
-        }
+        toLight = -lightDirection;
+        lightDistance = g_Const.view.environmentDistance;
+        return color * saturate(dot(normal, toLight));
     }
-    if (change.x <= 0.0)
-        return limit;
-    return min(limit, uint(clamp(g_Const.footprintLightMotion.w * change.y / change.x, max(g_Const.footprintLightSweep.y, 1.0), 255.0)));
+    const float3 offset = lightPosition - position;
+    const float distance2 = max(dot(offset, offset), 1e-6);
+    lightDistance = sqrt(distance2);
+    toLight = offset / lightDistance;
+    const float range2 = light.directionRange.w * light.directionRange.w;
+    const float window = saturate(1.0 - (distance2 * distance2) / (range2 * range2));
+    float attenuation = window * window / distance2;
+    if (light.positionType.w > 0.5)
+        attenuation *= smoothstep(light.colorCosOuter.w, light.colorCosOuter.w + light.previousPositionSoftness.w, dot(-toLight, lightDirection));
+    return color * attenuation * saturate(dot(normal, toLight));
+}
+
+// What the relit sample of this thread reported: x, how much its direct irradiance changed since the previous frame,
+// and y, the larger of both irradiances.
+static float2 s_RayTracedGILightChange = 0.0;
+
+// A reservoir stores the radiance its sample had when it was traced, so a light that moves or changes leaves it behind.
+// The direct light on the sample is evaluated for this and the previous frame, both shadowed, and their ratio scales
+// the radiance. Which light a sample's radiance came from is random, so this is right on average rather than per sample.
+void RAB_RelightGISample(float3 position, float3 normal, inout float3 radiance)
+{
+    s_RayTracedGILightChange = 0.0;
+    const uint count = g_Const.relightCount;
+    if (count == 0)
+        return;
+    const float viewDepth = max(dot(position - g_Const.view.cameraPosition, g_Const.view.cameraForward), 0.0);
+    const float3 origin = RayTracedGIRayOrigin(position, normal, viewDepth, g_Const.view);
+    float3 before = 0.0;
+    float3 after = 0.0;
+    for (uint i = 0; i < count; i++)
+    {
+        const RayTracedGILight light = t_RayTracedGILights[i];
+        float3 toLight, toPrevious;
+        float lightDistance, previousDistance;
+        const float3 now = RayTracedGILightIrradiance(light, light.positionType.xyz, light.directionRange.xyz, light.colorCosOuter.rgb,
+            position, normal, toLight, lightDistance);
+        const float3 then = RayTracedGILightIrradiance(light, light.previousPositionSoftness.xyz, light.previousDirection.xyz, light.previousColor.rgb,
+            position, normal, toPrevious, previousDistance);
+        const bool lit = any(now > 0.0);
+        const bool wasLit = any(then > 0.0);
+        if (!lit && !wasLit)
+            continue;
+        const bool visible = lit && RayTracedGILightVisible(origin, toLight, lightDistance);
+        // The shadow only differs when the way to the light does.
+        const bool sameWay = lit && dot(toLight, toPrevious) > 0.999999 && abs(lightDistance - previousDistance) < 1e-4 * lightDistance;
+        const bool wasVisible = wasLit && (sameWay ? visible : RayTracedGILightVisible(origin, toPrevious, previousDistance));
+        if (visible) after += now;
+        if (wasVisible) before += then;
+    }
+    const float beforeLuminance = calcLuminance(before);
+    const float afterLuminance = calcLuminance(after);
+    const float brightest = max(beforeLuminance, afterLuminance);
+    if (brightest <= 0.0)
+        return;
+    s_RayTracedGILightChange = float2(abs(afterLuminance - beforeLuminance), brightest);
+    // A sample these lights did not reach holds none of their light to scale; new samples find what lights it now.
+    if (beforeLuminance < 1e-3 * afterLuminance)
+        return;
+    radiance *= min(after / max(before, 1e-3 * beforeLuminance), 8.0);
 }
 
 // Screen motion from the motion vectors when the camera has them, otherwise from the previous camera; the depth change

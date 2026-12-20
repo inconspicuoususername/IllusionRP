@@ -122,11 +122,11 @@ namespace Illusion.Rendering
         [Tooltip("Aim a second initial ray per pixel at the surfaces the brightest spot light reaches, such as a flashlight's beam. Its bounce is then found every frame instead of by chance, at the cost of about one more GI ray per pixel.")]
         public BoolParameter spotFootprintSampling = new(true);
 
-        [Tooltip("How strongly a moving or changing light shortens the history of resampling, the radiance cache and the denoiser. History lasts as long as the light takes to move a sixteenth of its footprint, divided by this. 0 keeps the history, which trails behind moving lights.")]
+        [Tooltip("How strongly a moving or changing light shortens history. Temporal resampling brings its samples up to date with point, spot and directional lights, and tells the denoiser how much of each pixel's light changed: a pixel's denoiser history lasts as long as a thirty-second of that light takes to change, divided by this. Other lights, and the radiance cache, shorten history everywhere. 0 leaves all history alone, which trails behind moving lights.")]
         public ClampedFloatParameter lightChangeSensitivity = new(1.0f, 0.0f, 8.0f);
 
-        [Tooltip("The fewest frames of denoiser history a pixel keeps next to the moving footprint of the brightest spot light; resampling keeps half as many. Fewer frames trail less behind the light and show more per-frame noise.")]
-        public ClampedIntParameter lightChangeMinHistory = new(6, 1, 30);
+        [Tooltip("The fewest frames of denoiser history a pixel keeps while its light changes. Fewer frames trail less behind a moving light and show more per-frame noise.")]
+        public ClampedIntParameter lightChangeMinHistory = new(3, 1, 30);
 
         [Tooltip("The most frames a pixel's resampling history lasts before it restarts from fresh samples.")]
         public ClampedIntParameter maxReservoirAge = new(60, 1, 255);

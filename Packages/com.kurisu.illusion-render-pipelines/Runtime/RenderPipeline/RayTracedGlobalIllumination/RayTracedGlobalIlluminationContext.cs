@@ -221,9 +221,9 @@ namespace Illusion.Rendering
         /// </summary>
         public int LightHistoryFrames;
         /// <summary>
-        /// The same without the motion of the brightest spot, which is followed per sample and per pixel instead.
+        /// The same for the lights that resampling does not relight its samples by.
         /// </summary>
-        public int OtherLightHistoryFrames;
+        public int UntrackedLightHistoryFrames;
 
         public bool BeginFrame(Transform camera, int settingsHash, float cutDistance)
         {

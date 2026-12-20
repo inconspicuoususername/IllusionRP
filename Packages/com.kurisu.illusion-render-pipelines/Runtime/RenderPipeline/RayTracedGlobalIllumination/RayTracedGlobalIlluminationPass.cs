@@ -29,12 +29,12 @@ namespace Illusion.Rendering
         // History lasts as long as a light takes to move this share of its footprint.
         private const float HistoryFootprint = 1.0f / 16.0f;
         private const int MaxHistoryFrames = 64;
+        private GraphicsBuffer _lights;
+        private readonly TrackedLight[] _lightsUpload = new TrackedLight[PathTracingLightCollector.MaxTrackedLights];
         // The frames both denoisers accumulate at most.
         private const int DenoiserFrames = 30;
-        // The footprint shift, in radians as a pixel sees it, that the pixel's denoiser history may span.
-        private const float ConfidenceShift = 1.0f / 128.0f;
-        // The same for the history of a reservoir.
-        private const float ResamplingShift = 1.0f / 32.0f;
+        // The share of the light on a pixel's samples that may change within the pixel's denoiser history.
+        private const float ConfidenceChange = 1.0f / 32.0f;
 
         private const float RayBias = 0.001f;
 
@@ -182,6 +182,9 @@ namespace Illusion.Rendering
             internal TextureHandle DiffuseLighting;
             internal TextureHandle SpecularLighting;
             internal TextureHandle LightChange;
+            internal GraphicsBuffer Lights;
+            internal TrackedLight[] LightsUpload;
+            internal int LightCount;
             internal TextureHandle PreviousDepth;
             internal TextureHandle PreviousNormalRoughness;
             internal TextureHandle Motion;
@@ -456,15 +459,17 @@ namespace Illusion.Rendering
                 _rendererData.ScaleWorldDistance(CutDistance));
             uint frameIndex = context.FrameIndex;
             float sensitivity = volume.lightChangeSensitivity.value;
+            var lights = _scene.Lights;
             // History cannot be older than the change that cut it, so it grows back a frame at a time.
-            int historyFrames = context.LightHistoryFrames = Mathf.Min(HistoryFrames(_scene.Lights.Change * sensitivity), context.LightHistoryFrames + 1);
-            var spot = !offscreenCapture && volume.spotFootprintSampling.value ? _scene.Lights.BrightestSpot : null;
-            // Resampling follows the footprint light's motion per sample, and a denoiser with confidence per pixel, so
-            // only the other changes shorten all of their history.
-            int otherFrames = context.OtherLightHistoryFrames = Mathf.Min(HistoryFrames(_scene.Lights.ChangeExceptSpotMotion * sensitivity), context.OtherLightHistoryFrames + 1);
-            int resamplingFrames = spot ? otherFrames : historyFrames;
-            bool confidence = denoise && spot && _denoiser.UsesConfidence;
-            int denoiserFrames = confidence ? otherFrames : historyFrames;
+            int historyFrames = context.LightHistoryFrames = Mathf.Min(HistoryFrames(lights.Change * sensitivity), context.LightHistoryFrames + 1);
+            // Temporal resampling relights the samples it reuses, so only the lights it does not track shorten its history.
+            // The radiance cache has no such step.
+            bool relight = temporal && sensitivity > 0.0f && !offscreenCapture;
+            int untrackedFrames = context.UntrackedLightHistoryFrames = Mathf.Min(HistoryFrames(lights.UntrackedChange * sensitivity), context.UntrackedLightHistoryFrames + 1);
+            int resamplingFrames = relight ? untrackedFrames : historyFrames;
+            // A denoiser with confidence is told per pixel how much of the light changed.
+            bool confidence = denoise && relight && _denoiser.UsesConfidence;
+            int denoiserFrames = confidence ? untrackedFrames : historyFrames;
             var constants = BuildConstants(camera, worldToView, projection, volume, mode, context, resamplingFrames,
                 !offscreenCapture && historyValid, width, height, new Vector4(textureWidth, textureHeight, scale, 0.0f));
             // As in the RTXDI sample's black checkerboard mode, the active field alternates every frame.
@@ -475,6 +480,8 @@ namespace Illusion.Rendering
             constants.MotionVectors = screenMotion ? 1u : 0u;
             constants.Specular = specular ? 1u : 0u;
             constants.RadianceClamp = volume.radianceClamp.value;
+            var spot = !offscreenCapture && volume.spotFootprintSampling.value ? lights.BrightestSpot : null;
+            constants.RelightCount = relight ? (uint)lights.TrackedLights.Count : 0u;
             constants.FootprintLightAxisCos = new Vector4(0.0f, 0.0f, 1.0f, 2.0f);
             if (spot)
             {
@@ -483,13 +490,6 @@ namespace Illusion.Rendering
                 Vector3 position = spotTransform.position;
                 constants.FootprintLightPositionRange = new Vector4(position.x, position.y, position.z, spot.range);
                 constants.FootprintLightAxisCos = new Vector4(axis.x, axis.y, axis.z, Mathf.Cos(0.5f * spot.spotAngle * Mathf.Deg2Rad));
-                float turn = Vector3.Angle(_scene.Lights.SpotPreviousForward, axis) * Mathf.Deg2Rad;
-                constants.FootprintLightMotion = new Vector4(turn, Vector3.Distance(_scene.Lights.SpotPreviousPosition, position),
-                    Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + turn, Mathf.PI)),
-                    sensitivity > 0.0f ? ResamplingShift / sensitivity : 0.0f);
-                // Resampling drops what the light left behind within these frames.
-                float sweep = _scene.Lights.SpotSweep(4) * Mathf.Deg2Rad;
-                constants.FootprintLightSweep = new Vector4(Mathf.Cos(Mathf.Min(0.5f * spot.spotAngle * Mathf.Deg2Rad + sweep, Mathf.PI)), Mathf.Max(1, volume.lightChangeMinHistory.value / 2), 0.0f, 0.0f);
             }
             var motion = screenMotion ? resourceData.motionVectorColor : renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
             constants.ReblurHitDistParams = new Vector4(3.0f, 0.1f, 20.0f, 0.0f);
@@ -535,6 +535,11 @@ namespace Illusion.Rendering
                 passData.DiffuseLighting = diffuseLighting;
                 passData.SpecularLighting = renderGraph.ImportTexture(context.SpecularLighting);
                 passData.LightChange = renderGraph.ImportTexture(context.LightChange);
+                _lights ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, PathTracingLightCollector.MaxTrackedLights, TrackedLight.Stride) { name = "RayTracedGILights" };
+                passData.Lights = _lights;
+                passData.LightsUpload = _lightsUpload;
+                passData.LightCount = (int)constants.RelightCount;
+                lights.TrackedLights.CopyTo(0, _lightsUpload, 0, passData.LightCount);
                 passData.PreviousDepth = renderGraph.ImportTexture(context.PreviousDepth);
                 passData.PreviousNormalRoughness = renderGraph.ImportTexture(context.PreviousNormalRoughness);
                 passData.Motion = motion;
@@ -547,7 +552,7 @@ namespace Illusion.Rendering
                 builder.UseTexture(passData.Exposure);
                 builder.UseTexture(passData.DiffuseLighting, AccessFlags.Write);
                 builder.UseTexture(passData.SpecularLighting, AccessFlags.Write);
-                builder.UseTexture(passData.LightChange, AccessFlags.ReadWrite);
+                builder.UseTexture(passData.LightChange, AccessFlags.Write);
                 builder.UseTexture(passData.PreviousDepth);
                 builder.UseTexture(passData.PreviousNormalRoughness);
                 builder.UseTexture(passData.Motion);
@@ -586,6 +591,8 @@ namespace Illusion.Rendering
                     data.ConstantsUpload[0] = data.ConstantsData;
                     data.SampleConstantsUpload[0] = data.SampleConstantsData;
                     cmd.SetBufferData(data.Constants, data.ConstantsUpload);
+                    if (data.LightCount > 0)
+                        cmd.SetBufferData(data.Lights, data.LightsUpload, 0, 0, data.LightCount);
                     cmd.SetBufferData(data.SampleConstants, data.SampleConstantsUpload);
                     if (data.RadianceCache)
                         UpdateRadianceCache(cmd, data);
@@ -627,9 +634,9 @@ namespace Illusion.Rendering
                     passData.Confidence = renderGraph.ImportTexture(context.Confidence);
                     passData.PreviousConfidence = renderGraph.ImportTexture(context.PreviousConfidence);
                     passData.ConfidenceRecovery = historyValid ? 1.0f / Mathf.Min(DenoiserFrames, denoiserFrames) : 1.0f;
-                    // A pixel keeps the frames over which the footprint shifts by ConfidenceShift as it sees it.
-                    passData.ConfidenceScale = confidence && sensitivity > 0.0f
-                        ? ConfidenceShift / (sensitivity * Mathf.Min(DenoiserFrames, denoiserFrames)) : 0.0f;
+                    // A pixel keeps the frames over which ConfidenceChange of its samples' light changes.
+                    passData.ConfidenceScale = confidence
+                        ? ConfidenceChange / (sensitivity * Mathf.Min(DenoiserFrames, denoiserFrames)) : 0.0f;
                     passData.ConfidenceFloor = Mathf.Min(1.0f, volume.lightChangeMinHistory.value / (float)Mathf.Min(DenoiserFrames, denoiserFrames));
                     passData.Checkerboard = checkerboard;
                     passData.View = constants.View;
@@ -1052,7 +1059,7 @@ namespace Illusion.Rendering
             resampling.SetTexture(cmd, ShaderIDs.u_DiffuseLighting, data.DiffuseLighting);
             resampling.SetTexture(cmd, ShaderIDs.u_SpecularLighting, data.SpecularLighting);
             resampling.SetTexture(cmd, ShaderIDs.u_LightChange, data.LightChange);
-            resampling.SetTexture(cmd, ShaderIDs.t_LightChange, data.LightChange);
+            resampling.SetBuffer(cmd, ShaderIDs.t_RayTracedGILights, data.Lights);
             resampling.SetTexture(cmd, ShaderIDs.t_RayTracedGIPreIntegratedFGD, data.Scene.Resources.GetFGD(cmd));
             dispatch.Dispatch(cmd, data.DispatchWidth, data.Height);
         }
@@ -1326,6 +1333,8 @@ namespace Illusion.Rendering
 
         public void Dispose()
         {
+            _lights?.Release();
+            _lights = null;
             _inlineInitialDispatch.Dispose();
             _inlineCacheDispatch.Dispose();
             _inlineTemporalDispatch.Dispose();
@@ -1409,7 +1418,7 @@ namespace Illusion.Rendering
             public static readonly int u_GIReservoirs = Shader.PropertyToID("u_GIReservoirs");
             public static readonly int u_DiffuseLighting = Shader.PropertyToID("u_DiffuseLighting");
             public static readonly int u_LightChange = Shader.PropertyToID("u_LightChange");
-            public static readonly int t_LightChange = Shader.PropertyToID("t_LightChange");
+            public static readonly int t_RayTracedGILights = Shader.PropertyToID("t_RayTracedGILights");
             public static readonly int _RayTracedGILightChange = Shader.PropertyToID("_RayTracedGILightChange");
             public static readonly int _RayTracedGIConfidence = Shader.PropertyToID("_RayTracedGIConfidence");
             public static readonly int _RayTracedGIPreviousConfidence = Shader.PropertyToID("_RayTracedGIPreviousConfidence");

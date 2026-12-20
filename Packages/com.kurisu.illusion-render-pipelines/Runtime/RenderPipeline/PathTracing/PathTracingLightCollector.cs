@@ -9,6 +9,21 @@ using Object = UnityEngine.Object;
 
 namespace Illusion.Rendering.PathTracing
 {
+    // A light in this and the previous frame. Must match RayTracedGILight in RayTracedGIApplicationBridge.hlsl.
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    internal struct TrackedLight
+    {
+        // w: 0 point, 1 spot, 2 directional.
+        public Vector4 PositionType;
+        public Vector4 DirectionRange;
+        public Vector4 ColorCosOuter;
+        public Vector4 PreviousPositionSoftness;
+        public Vector4 PreviousDirection;
+        public Vector4 PreviousColor;
+
+        public const int Stride = 96;
+    }
+
     internal sealed class PathTracingLightCollector
     {
         public const int MaxDirectionalLights = 16;
@@ -29,28 +44,15 @@ namespace Illusion.Rendering.PathTracing
         /// </summary>
         public float Change { get; private set; }
         /// <summary>
-        /// <see cref="Change"/> without the motion of <see cref="BrightestSpot"/>.
+        /// The same for the lights that <see cref="TrackedLights"/> leaves out.
         /// </summary>
-        public float ChangeExceptSpotMotion { get; private set; }
+        public float UntrackedChange { get; private set; }
         /// <summary>
-        /// Where <see cref="BrightestSpot"/> was in the previous frame.
+        /// The point, spot and directional lights of this and the previous frame, each with both states. A light that went
+        /// out has a black color now, and a new one had it before.
         /// </summary>
-        public Vector3 SpotPreviousPosition { get; private set; }
-        public Vector3 SpotPreviousForward { get; private set; }
-        private readonly float[] _spotTurns = new float[8];
-        private int _spotTurn;
-        private EntityId _spotTurnLight;
-
-        /// <summary>
-        /// How far <see cref="BrightestSpot"/> turned over the last frames, in degrees.
-        /// </summary>
-        public float SpotSweep(int frames)
-        {
-            float sweep = 0.0f;
-            for (int i = 0; i < Mathf.Min(frames, _spotTurns.Length); i++)
-                sweep += _spotTurns[(_spotTurn - i + _spotTurns.Length) % _spotTurns.Length];
-            return sweep;
-        }
+        public readonly List<TrackedLight> TrackedLights = new();
+        public const int MaxTrackedLights = 32;
         /// <summary>
         /// The spot light with the highest intensity, or null.
         /// </summary>
@@ -61,10 +63,12 @@ namespace Illusion.Rendering.PathTracing
 
         private struct LightState
         {
-            public Vector3 Position, Forward, PreviousPosition, PreviousForward;
-            public Color Color;
-            public float Motion;
+            public Vector3 Position, Forward, Color;
+            public LightType Type;
+            public float Range, CosOuter, Softness;
             public int Frame;
+
+            public bool Tracked => Type is LightType.Point or LightType.Spot or LightType.Directional;
         }
         private int _collectedFrame = -1;
         private float _collectedAngularDiameter;
@@ -91,13 +95,16 @@ namespace Illusion.Rendering.PathTracing
             BrightestSpot = null;
             // Once per frame: every camera of the frame sees the same change, whichever renders first.
             bool track = _trackedFrame != Time.frameCount;
-            if (track) Change = 0.0f;
-            float fade = 0.0f;
+            if (track)
+            {
+                Change = UntrackedChange = 0.0f;
+                TrackedLights.Clear();
+            }
             foreach (var light in _sceneLights)
             {
                 if (!light.isActiveAndEnabled || light.intensity <= 0)
                     continue;
-                if (track) Change = Mathf.Max(Change, Track(light, ref fade));
+                if (track) Track(light);
                 uint target = (uint)Targets.Count;
                 switch (light.type)
                 {
@@ -153,66 +160,75 @@ namespace Illusion.Rendering.PathTracing
             // A light that went out changes all of its footprint.
             foreach (var state in _states)
                 if (state.Value.Frame != Time.frameCount) _staleStates.Add(state.Key);
-            foreach (var id in _staleStates) _states.Remove(id);
-            if (_staleStates.Count > 0 && _trackedFrame >= 0) Change = fade = 1.0f;
-            _staleStates.Clear();
-            ChangeExceptSpotMotion = fade;
-            EntityId spot = BrightestSpot ? BrightestSpot.GetEntityId() : default;
-            foreach (var state in _states)
+            foreach (var id in _staleStates)
             {
-                if (BrightestSpot && state.Key == spot)
-                {
-                    SpotPreviousPosition = state.Value.PreviousPosition;
-                    SpotPreviousForward = state.Value.PreviousForward;
-                }
-                else
-                {
-                    ChangeExceptSpotMotion = Mathf.Max(ChangeExceptSpotMotion, state.Value.Motion);
-                }
+                var gone = _states[id];
+                _states.Remove(id);
+                if (_trackedFrame < 0) continue;
+                Change = 1.0f;
+                if (gone.Tracked) AddTracked(gone, gone, gone.Color);
+                else UntrackedChange = 1.0f;
             }
-            if (spot != _spotTurnLight)
-                System.Array.Clear(_spotTurns, 0, _spotTurns.Length);
-            _spotTurnLight = spot;
-            _spotTurn = (_spotTurn + 1) % _spotTurns.Length;
-            _spotTurns[_spotTurn] = BrightestSpot ? Vector3.Angle(SpotPreviousForward, BrightestSpot.transform.forward) : 0.0f;
+            _staleStates.Clear();
             _trackedFrame = Time.frameCount;
         }
 
         // A spot's footprint is as wide as its cone, so a turn counts relative to the cone angle; a move counts relative
         // to a quarter of the range.
-        private float Track(Light light, ref float maxFade)
+        private void Track(Light light)
         {
             var transform = light.transform;
+            float outer = 0.5f * light.spotAngle * Mathf.Deg2Rad;
             var state = new LightState
             {
-                Position = transform.position, Forward = transform.forward,
-                PreviousPosition = transform.position, PreviousForward = transform.forward,
-                Color = light.color * light.intensity, Frame = Time.frameCount
+                Position = transform.position, Forward = transform.forward, Color = PhysicalColor(light),
+                Type = light.type, Range = light.range, Frame = Time.frameCount,
+                CosOuter = light.type == LightType.Spot ? Mathf.Cos(outer) : -1.0f,
+                Softness = Mathf.Max(1e-4f, Mathf.Cos(0.5f * light.innerSpotAngle * Mathf.Deg2Rad) - Mathf.Cos(outer))
             };
             float change = _trackedFrame >= 0 ? 1.0f : 0.0f;
-            if (_states.TryGetValue(light.GetEntityId(), out var previous))
+            bool known = _states.TryGetValue(light.GetEntityId(), out var previous);
+            if (known)
             {
                 float move = light.type == LightType.Directional ? 0.0f
                     : Vector3.Distance(previous.Position, state.Position) / Mathf.Max(light.range * 0.25f, 1e-3f);
                 float turn = light.type == LightType.Point ? 0.0f
                     : Vector3.Angle(previous.Forward, state.Forward) / (light.type == LightType.Spot ? Mathf.Max(light.spotAngle, 1.0f) : 90.0f);
-                Color difference = previous.Color - state.Color;
-                float brightest = Mathf.Max(previous.Color.maxColorComponent, state.Color.maxColorComponent);
+                Vector3 difference = previous.Color - state.Color;
+                float brightest = Mathf.Max(MaxComponent(previous.Color), MaxComponent(state.Color));
                 float fade = brightest > 0.0f
-                    ? Mathf.Max(Mathf.Abs(difference.r), Mathf.Abs(difference.g), Mathf.Abs(difference.b)) / brightest : 0.0f;
+                    ? Mathf.Max(Mathf.Abs(difference.x), Mathf.Abs(difference.y), Mathf.Abs(difference.z)) / brightest : 0.0f;
                 change = Mathf.Min(1.0f, Mathf.Max(move, turn, fade));
-                state.PreviousPosition = previous.Position;
-                state.PreviousForward = previous.Forward;
-                state.Motion = Mathf.Min(1.0f, Mathf.Max(move, turn));
-                maxFade = Mathf.Max(maxFade, Mathf.Min(1.0f, fade));
-            }
-            else
-            {
-                maxFade = Mathf.Max(maxFade, change);
             }
             _states[light.GetEntityId()] = state;
-            return change;
+            Change = Mathf.Max(Change, change);
+            if (state.Tracked && _trackedFrame >= 0)
+                AddTracked(state, known ? previous : state, known ? previous.Color : Vector3.zero);
+            else
+                UntrackedChange = Mathf.Max(UntrackedChange, change);
         }
+
+        private void AddTracked(in LightState state, in LightState previous, Vector3 previousColor)
+        {
+            if (TrackedLights.Count == MaxTrackedLights)
+            {
+                UntrackedChange = Mathf.Max(UntrackedChange, state.Position != previous.Position || state.Forward != previous.Forward || state.Color != previousColor ? 1.0f : 0.0f);
+                return;
+            }
+            float type = state.Type == LightType.Directional ? 2.0f : state.Type == LightType.Spot ? 1.0f : 0.0f;
+            Vector3 color = state.Frame == Time.frameCount ? state.Color : Vector3.zero;
+            TrackedLights.Add(new TrackedLight
+            {
+                PositionType = new Vector4(state.Position.x, state.Position.y, state.Position.z, type),
+                DirectionRange = new Vector4(state.Forward.x, state.Forward.y, state.Forward.z, state.Range),
+                ColorCosOuter = new Vector4(color.x, color.y, color.z, state.CosOuter),
+                PreviousPositionSoftness = new Vector4(previous.Position.x, previous.Position.y, previous.Position.z, state.Softness),
+                PreviousDirection = previous.Forward,
+                PreviousColor = previousColor
+            });
+        }
+
+        private static float MaxComponent(Vector3 v) => Mathf.Max(v.x, v.y, v.z);
 
         public bool HasDirectionalLights => DistantLights.Count > 0;
 
