@@ -10,6 +10,8 @@
 
 float4 _RayTracedGICacheCameraPositionPrev;
 uint _RayTracedGICacheFrameIndex;
+// Fewer than kRayTracedGICacheAccumulationFrameNum while lights change.
+uint _RayTracedGICacheAccumulationFrames;
 
 Texture2D<float> _RayTracedGIDepth;
 Texture2D<float4> _RayTracedGINormals;
@@ -32,7 +34,7 @@ void Resolve(uint3 id : SV_DispatchThreadID)
 
     SharcResolveParameters resolveParameters;
     resolveParameters.cameraPositionPrev = _RayTracedGICacheCameraPositionPrev.xyz;
-    resolveParameters.accumulationFrameNum = kRayTracedGICacheAccumulationFrameNum;
+    resolveParameters.accumulationFrameNum = min(kRayTracedGICacheAccumulationFrameNum, _RayTracedGICacheAccumulationFrames);
     resolveParameters.responsiveFrameNum = kRayTracedGICacheAccumulationFrameNum;
     resolveParameters.staleFrameNumMax = kRayTracedGICacheStaleFrameNumMax;
     resolveParameters.frameIndex = _RayTracedGICacheFrameIndex;

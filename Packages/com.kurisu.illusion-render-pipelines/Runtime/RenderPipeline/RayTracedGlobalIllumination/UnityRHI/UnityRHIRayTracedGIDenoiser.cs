@@ -284,6 +284,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.UnityRHI
                 {
                     var settings = ReblurSettings._default;
                     settings.checkerboardMode = checkerboardMode;
+                    settings.maxAccumulatedFrameNum = (uint)Mathf.Min(settings.maxAccumulatedFrameNum, inputs.MaxAccumulatedFrames);
+                    settings.maxFastAccumulatedFrameNum = Math.Min(settings.maxFastAccumulatedFrameNum, settings.maxAccumulatedFrameNum);
                     entry.Write(settings);
                 }
                 else
@@ -291,6 +293,10 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.UnityRHI
                     var settings = RelaxSettings._default;
                     settings.checkerboardMode = checkerboardMode;
                     settings.enableAntiFirefly = true;
+                    uint frames = (uint)Mathf.Min(settings.diffuseMaxAccumulatedFrameNum, inputs.MaxAccumulatedFrames);
+                    settings.diffuseMaxAccumulatedFrameNum = settings.specularMaxAccumulatedFrameNum = frames;
+                    settings.diffuseMaxFastAccumulatedFrameNum = Math.Min(settings.diffuseMaxFastAccumulatedFrameNum, frames);
+                    settings.specularMaxFastAccumulatedFrameNum = Math.Min(settings.specularMaxFastAccumulatedFrameNum, frames);
                     entry.Write(settings);
                 }
 

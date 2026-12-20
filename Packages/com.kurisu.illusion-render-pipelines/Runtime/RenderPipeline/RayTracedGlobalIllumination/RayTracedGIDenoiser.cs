@@ -24,6 +24,10 @@ namespace Illusion.Rendering
         public RayTracedGIDenoiser Denoiser;
         public bool Checkerboard;
         public uint FrameIndex;
+        /// <summary>
+        /// The most frames the denoiser accumulates. Fewer while lights change.
+        /// </summary>
+        public int MaxAccumulatedFrames;
     }
 
     internal interface IRayTracedGIDenoiser : IDisposable

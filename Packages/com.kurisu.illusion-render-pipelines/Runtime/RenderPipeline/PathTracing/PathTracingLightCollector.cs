@@ -24,6 +24,20 @@ namespace Illusion.Rendering.PathTracing
         public IReadOnlyList<Light> RectangleLights => _rectangles;
         public Light Sun { get; private set; }
         public int Hash { get; private set; }
+        /// <summary>
+        /// The largest share of a light's lit footprint that changed since the previous frame, from 0 to 1.
+        /// </summary>
+        public float Change { get; private set; }
+        private readonly Dictionary<EntityId, LightState> _states = new();
+        private readonly List<EntityId> _staleStates = new();
+        private int _trackedFrame = -1;
+
+        private struct LightState
+        {
+            public Vector3 Position, Forward;
+            public Color Color;
+            public int Frame;
+        }
         private int _collectedFrame = -1;
         private float _collectedAngularDiameter;
         private Light _collectedPerObjectSelector;
@@ -46,10 +60,13 @@ namespace Illusion.Rendering.PathTracing
             Targets.Add(PathTracingLightTarget.Everything);
             bool renderingLayers = GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset { useRenderingLayers: true };
             Light brightest = null;
+            bool track = _trackedFrame != PathTracingFrame.Index;
+            if (track) Change = 0.0f;
             foreach (var light in _sceneLights)
             {
                 if (!light.isActiveAndEnabled || light.intensity <= 0)
                     continue;
+                if (track) Change = Mathf.Max(Change, Track(light));
                 uint target = (uint)Targets.Count;
                 switch (light.type)
                 {
@@ -99,6 +116,41 @@ namespace Illusion.Rendering.PathTracing
             foreach (var rectangle in _rectangles)
                 hash = HashCode.Combine(hash, rectangle.GetEntityId(), rectangle.transform.localToWorldMatrix, rectangle.areaSize, RectangleRadiance(rectangle));
             Hash = hash;
+            if (!track) return;
+            // A light that went out changes all of its footprint.
+            foreach (var state in _states)
+                if (state.Value.Frame != PathTracingFrame.Index) _staleStates.Add(state.Key);
+            foreach (var id in _staleStates) _states.Remove(id);
+            if (_staleStates.Count > 0 && _trackedFrame >= 0) Change = 1.0f;
+            _staleStates.Clear();
+            _trackedFrame = PathTracingFrame.Index;
+        }
+
+        // A spot's footprint is as wide as its cone, so a turn counts relative to the cone angle; a move counts relative
+        // to a quarter of the range.
+        private float Track(Light light)
+        {
+            var transform = light.transform;
+            var state = new LightState
+            {
+                Position = transform.position, Forward = transform.forward,
+                Color = light.color * light.intensity, Frame = PathTracingFrame.Index
+            };
+            float change = _trackedFrame >= 0 ? 1.0f : 0.0f;
+            if (_states.TryGetValue(light.GetEntityId(), out var previous))
+            {
+                float move = light.type == LightType.Directional ? 0.0f
+                    : Vector3.Distance(previous.Position, state.Position) / Mathf.Max(light.range * 0.25f, 1e-3f);
+                float turn = light.type == LightType.Point ? 0.0f
+                    : Vector3.Angle(previous.Forward, state.Forward) / (light.type == LightType.Spot ? Mathf.Max(light.spotAngle, 1.0f) : 90.0f);
+                Color difference = previous.Color - state.Color;
+                float brightest = Mathf.Max(previous.Color.maxColorComponent, state.Color.maxColorComponent);
+                float fade = brightest > 0.0f
+                    ? Mathf.Max(Mathf.Abs(difference.r), Mathf.Abs(difference.g), Mathf.Abs(difference.b)) / brightest : 0.0f;
+                change = Mathf.Min(1.0f, Mathf.Max(move, turn, fade));
+            }
+            _states[light.GetEntityId()] = state;
+            return change;
         }
 
         public bool HasDirectionalLights => DistantLights.Count > 0;

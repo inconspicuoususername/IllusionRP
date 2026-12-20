@@ -26,6 +26,9 @@ namespace Illusion.Rendering
         private const int NeighborOffsetCount = 8192;
 
         private const float CutDistance = 2.0f;
+        // History lasts as long as a light takes to move this share of its footprint.
+        private const float HistoryFootprint = 1.0f / 16.0f;
+        private const int MaxHistoryFrames = 64;
 
         private const float RayBias = 0.001f;
 
@@ -188,6 +191,7 @@ namespace Illusion.Rendering
             internal Vector4 CacheCameraPosition;
             internal Vector4 CacheCameraPositionPrev;
             internal uint CacheFrameIndex;
+            internal int CacheAccumulationFrames;
         }
 
         private class GuidesPassData
@@ -437,7 +441,10 @@ namespace Illusion.Rendering
             bool historyValid = context.BeginFrame(camera.transform, HashCode.Combine(HashCode.Combine(mode, settings.layerMask.value, denoiserType, halfResolution, checkerboard, volume.radianceClamp.value, specular, radianceCache), context.InlineGeneration),
                 _rendererData.ScaleWorldDistance(CutDistance));
             uint frameIndex = context.FrameIndex;
-            var constants = BuildConstants(camera, worldToView, projection, volume, mode, context,
+            float lightChange = _scene.Lights.Change * volume.lightChangeSensitivity.value;
+            int historyFrames = lightChange > 0.0f
+                ? Mathf.Clamp(Mathf.FloorToInt(HistoryFootprint / lightChange), 1, MaxHistoryFrames) : MaxHistoryFrames;
+            var constants = BuildConstants(camera, worldToView, projection, volume, mode, context, historyFrames,
                 !offscreenCapture && historyValid, width, height, new Vector4(textureWidth, textureHeight, scale, 0.0f));
             // As in the RTXDI sample's black checkerboard mode, the active field alternates every frame.
             constants.RuntimeParams.ActiveCheckerboardField = !checkerboard ? 0u : (frameIndex & 1u) != 0 ? 1u : 2u;
@@ -521,6 +528,7 @@ namespace Illusion.Rendering
                     passData.CacheCameraPosition = context.CacheCameraPosition;
                     passData.CacheCameraPositionPrev = context.CacheCameraPositionPrev;
                     passData.CacheFrameIndex = frameIndex;
+                    passData.CacheAccumulationFrames = historyFrames;
                     builder.UseBuffer(passData.CacheHashEntries, AccessFlags.ReadWrite);
                     builder.UseBuffer(passData.CacheAccumulation, AccessFlags.ReadWrite);
                     builder.UseBuffer(passData.CacheResolved, AccessFlags.ReadWrite);
@@ -626,7 +634,8 @@ namespace Illusion.Rendering
                     DenoisingRange = denoisingRange,
                     Denoiser = denoiserType,
                     Checkerboard = checkerboard,
-                    FrameIndex = frameIndex
+                    FrameIndex = frameIndex,
+                    MaxAccumulatedFrames = historyFrames
                 }, offscreenCapture || !historyValid);
                 compositeInput = renderGraph.ImportTexture(context.DenoisedDiffuse);
                 if (specular)
@@ -1020,6 +1029,7 @@ namespace Illusion.Rendering
                 BindCache(cmd, cache, data.CacheResolveKernel, data);
                 cmd.SetComputeVectorParam(cache, ShaderIDs._RayTracedGICacheCameraPositionPrev, data.CacheCameraPositionPrev);
                 cmd.SetComputeIntParam(cache, ShaderIDs._RayTracedGICacheFrameIndex, (int)data.CacheFrameIndex);
+                cmd.SetComputeIntParam(cache, ShaderIDs._RayTracedGICacheAccumulationFrames, data.CacheAccumulationFrames);
                 cmd.DispatchCompute(cache, data.CacheResolveKernel, groups, 1, 1);
             }
         }
@@ -1100,7 +1110,7 @@ namespace Illusion.Rendering
 
         private RayTracedGIConstants BuildConstants(Camera camera, Matrix4x4 worldToView, Matrix4x4 projection,
             RayTracedGlobalIllumination volume, RayTracedGIResamplingMode mode, RayTracedGlobalIlluminationContext context,
-            bool historyValid, int width, int height, Vector4 textureSizeAndScale)
+            int historyFrames, bool historyValid, int width, int height, Vector4 textureSizeAndScale)
         {
             // Receivers are reconstructed through the projection the camera depth was rendered with, jitter included,
             // so perspective, orthographic, lens shifted and oblique projections all match raster. The matrices are camera-relative
@@ -1148,10 +1158,11 @@ namespace Illusion.Rendering
                     {
                         DepthThreshold = 0.1f,
                         NormalThreshold = 0.6f,
-                        MaxHistoryLength = (uint)volume.maxHistoryLength.value,
+                        MaxHistoryLength = (uint)Mathf.Min(volume.maxHistoryLength.value, historyFrames),
                         EnableFallbackSampling = 1,
                         BiasCorrectionMode = (uint)volume.temporalBiasCorrection.value,
-                        MaxReservoirAge = (uint)volume.maxReservoirAge.value
+                        // A reservoir keeps a bright sample until it ages out, also after the light that lit it has moved on.
+                        MaxReservoirAge = (uint)Mathf.Min(volume.maxReservoirAge.value, historyFrames)
                     },
                     SpatialResamplingParams = new RtxdiGISpatialResamplingParameters
                     {
@@ -1322,6 +1333,7 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGICacheCameraPositionPrev = Shader.PropertyToID("_RayTracedGICacheCameraPositionPrev");
             public static readonly int _RayTracedGICacheCapacity = Shader.PropertyToID("_RayTracedGICacheCapacity");
             public static readonly int _RayTracedGICacheFrameIndex = Shader.PropertyToID("_RayTracedGICacheFrameIndex");
+            public static readonly int _RayTracedGICacheAccumulationFrames = Shader.PropertyToID("_RayTracedGICacheAccumulationFrames");
             public static readonly int _RayTracedGIDebugOutput = Shader.PropertyToID("_RayTracedGIDebugOutput");
             public static readonly int _RayTracedGIDebugTexelToWorld = Shader.PropertyToID("_RayTracedGIDebugTexelToWorld");
             public static readonly int _RayTracedGIDebugCameraPosition = Shader.PropertyToID("_RayTracedGIDebugCameraPosition");
