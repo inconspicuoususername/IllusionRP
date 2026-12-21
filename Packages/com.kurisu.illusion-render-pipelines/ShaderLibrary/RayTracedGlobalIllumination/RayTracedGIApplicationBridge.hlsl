@@ -15,18 +15,6 @@ RWTexture2D<float4> u_DiffuseLighting;
 RWTexture2D<float4> u_SpecularLighting;
 RWTexture2D<float2> u_LightChange;
 
-// A light in this and the previous frame. Must match TrackedLight in PathTracingLightCollector.cs.
-struct RayTracedGILight
-{
-    // w: 0 point, 1 spot, 2 directional.
-    float4 positionType;
-    float4 directionRange;
-    float4 colorCosOuter;
-    float4 previousPositionSoftness;
-    float4 previousDirection;
-    float4 previousColor;
-};
-StructuredBuffer<RayTracedGILight> t_RayTracedGILights;
 Texture2D<float4> t_RayTracedGIPreIntegratedFGD;
 SamplerState s_RayTracedGI_linear_clamp_sampler;
 
@@ -268,45 +256,9 @@ bool RAB_GetTemporalConservativeVisibility(RAB_Surface currentSurface, RAB_Surfa
     return RAB_GetConservativeVisibility(currentSurface, samplePosition);
 }
 
-// Whether light travels between a point above a surface and a point a distance away.
-bool RayTracedGILightVisible(float3 origin, float3 direction, float distance)
-{
-    RayDesc ray;
-    ray.Origin = origin;
-    ray.Direction = direction;
-    ray.TMin = 0.0;
-    ray.TMax = max(distance - g_Const.view.rayBias, 0.0);
-    IllusionPathPayload payload = PathTracingCreatePayload(PT_RAY_VISIBILITY, 0, 0.0, 0.0);
-    payload.hitT = 0.0;
-    payload.diffuseOpacity = PathTracingPackHalf4(float4(1.0, 1.0, 1.0, 0.0));
-    payload.parameters.x = 0xFFFFFFFFu;
-    TraceRay(SceneBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | PathTracingShadowRayFlags(payload.parameters.x), PT_INSTANCE_SHADOW, 0, 1, 0, ray, payload);
-    return payload.hitT < 0.0 && any(PathTracingUnpackHalf4(payload.diffuseOpacity).rgb > 0.0);
-}
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/RayTracedGlobalIllumination/RayTracedGILights.hlsl"
 
-// The unshadowed irradiance of one state of a light on a surface point, with the way to the light.
-float3 RayTracedGILightIrradiance(RayTracedGILight light, float3 lightPosition, float3 lightDirection, float3 color,
-    float3 position, float3 normal, out float3 toLight, out float lightDistance)
-{
-    if (light.positionType.w > 1.5)
-    {
-        toLight = -lightDirection;
-        lightDistance = g_Const.view.environmentDistance;
-        return color * saturate(dot(normal, toLight));
-    }
-    const float3 offset = lightPosition - position;
-    const float distance2 = max(dot(offset, offset), 1e-6);
-    lightDistance = sqrt(distance2);
-    toLight = offset / lightDistance;
-    const float range2 = light.directionRange.w * light.directionRange.w;
-    const float window = saturate(1.0 - (distance2 * distance2) / (range2 * range2));
-    float attenuation = window * window / distance2;
-    if (light.positionType.w > 0.5)
-        attenuation *= smoothstep(light.colorCosOuter.w, light.colorCosOuter.w + light.previousPositionSoftness.w, dot(-toLight, lightDirection));
-    return color * attenuation * saturate(dot(normal, toLight));
-}
-
-// What the relit sample of this thread reported: x, how much its direct irradiance changed since the previous frame,
+// What the relit sample of this thread reported: x, the signed change of its direct irradiance since the previous frame,
 // and y, the larger of both irradiances.
 static float2 s_RayTracedGILightChange = 0.0;
 
@@ -315,42 +267,11 @@ static float2 s_RayTracedGILightChange = 0.0;
 // the radiance. Which light a sample's radiance came from is random, so this is right on average rather than per sample.
 void RAB_RelightGISample(float3 position, float3 normal, inout float3 radiance)
 {
-    s_RayTracedGILightChange = 0.0;
-    const uint count = g_Const.relightCount;
-    if (count == 0)
-        return;
-    const float viewDepth = max(dot(position - g_Const.view.cameraPosition, g_Const.view.cameraForward), 0.0);
-    const float3 origin = RayTracedGIRayOrigin(position, normal, viewDepth, g_Const.view);
-    float3 before = 0.0;
-    float3 after = 0.0;
-    for (uint i = 0; i < count; i++)
-    {
-        const RayTracedGILight light = t_RayTracedGILights[i];
-        float3 toLight, toPrevious;
-        float lightDistance, previousDistance;
-        const float3 now = RayTracedGILightIrradiance(light, light.positionType.xyz, light.directionRange.xyz, light.colorCosOuter.rgb,
-            position, normal, toLight, lightDistance);
-        const float3 then = RayTracedGILightIrradiance(light, light.previousPositionSoftness.xyz, light.previousDirection.xyz, light.previousColor.rgb,
-            position, normal, toPrevious, previousDistance);
-        const bool lit = any(now > 0.0);
-        const bool wasLit = any(then > 0.0);
-        if (!lit && !wasLit)
-            continue;
-        const bool visible = lit && RayTracedGILightVisible(origin, toLight, lightDistance);
-        // The shadow only differs when the way to the light does.
-        const bool sameWay = lit && dot(toLight, toPrevious) > 0.999999 && abs(lightDistance - previousDistance) < 1e-4 * lightDistance;
-        const bool wasVisible = wasLit && (sameWay ? visible : RayTracedGILightVisible(origin, toPrevious, previousDistance));
-        if (visible) after += now;
-        if (wasVisible) before += then;
-    }
+    float3 before, after;
+    s_RayTracedGILightChange = RayTracedGIDirectLight(position, normal, before, after);
     const float beforeLuminance = calcLuminance(before);
-    const float afterLuminance = calcLuminance(after);
-    const float brightest = max(beforeLuminance, afterLuminance);
-    if (brightest <= 0.0)
-        return;
-    s_RayTracedGILightChange = float2(abs(afterLuminance - beforeLuminance), brightest);
     // A sample these lights did not reach holds none of their light to scale; new samples find what lights it now.
-    if (beforeLuminance < 1e-3 * afterLuminance)
+    if (s_RayTracedGILightChange.y <= 0.0 || beforeLuminance < 1e-3 * calcLuminance(after))
         return;
     radiance *= min(after / max(before, 1e-3 * beforeLuminance), 8.0);
 }
@@ -372,7 +293,7 @@ bool RayTracedGIRayBlocked(float3 origin, float3 direction, float distance, uint
 }
 
 // Whether a reused sample still holds in the current scene: its surface is still where it was, and nothing came between
-// it and the receiver. A sample that fails is dropped, and the denoiser is told that all of its light changed.
+// it and the receiver. A sample that fails is dropped.
 bool RAB_ValidateGISample(RAB_Surface surface, float3 position, float3 normal, float3 radiance)
 {
     const float3 origin = RayTracedGIRayOrigin(surface.worldPos, surface.geoNormal, surface.viewDepth, g_Const.view);
@@ -386,10 +307,12 @@ bool RAB_ValidateGISample(RAB_Surface surface, float3 position, float3 normal, f
     bool valid = !RayTracedGIRayBlocked(origin, toSample / distance, environment ? distance : distance - tolerance, seed);
     if (valid && !environment)
         valid = RayTracedGIRayBlocked(position + normal * tolerance, -normal, 2.0 * tolerance, seed + 1u);
-    if (!valid)
+    // A sample from a neighbor, or one that spatial resampling took from a pixel that saw it, can fail without anything
+    // changing, so the denoiser only hears of the loss when geometry moved.
+    if (!valid && g_Const.geometryChanged != 0)
     {
         const float lost = calcLuminance(radiance) * RTXDI_GI_PI;
-        s_RayTracedGILightChange = max(s_RayTracedGILightChange, float2(lost, lost));
+        s_RayTracedGILightChange = float2(-lost, lost);
     }
     return valid;
 }

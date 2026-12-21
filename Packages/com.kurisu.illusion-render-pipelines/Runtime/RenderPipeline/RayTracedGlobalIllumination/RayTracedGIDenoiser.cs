@@ -33,6 +33,10 @@ namespace Illusion.Rendering
         /// </summary>
         public RTHandle Confidence;
         /// <summary>
+        /// The same for the specular signal.
+        /// </summary>
+        public RTHandle SpecularConfidence;
+        /// <summary>
         /// Where NRD draws its validation layer, or null.
         /// </summary>
         public RTHandle Validation;

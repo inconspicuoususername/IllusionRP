@@ -145,6 +145,7 @@ namespace Illusion.Rendering
         public float SpecularTraceRoughness;
         public Vector4 FootprintLightPositionRange;
         public Vector4 FootprintLightAxisCos;
+        public uint GeometryChanged;
 
         public static readonly int Stride = Marshal.SizeOf<RayTracedGIConstants>();
     }

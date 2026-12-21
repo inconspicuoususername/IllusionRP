@@ -5,6 +5,8 @@
 #pragma kernel CompositeSpecular
 #pragma kernel MergeReflection
 #pragma kernel BoilingFilter
+#pragma kernel BlurLightChangeX
+#pragma kernel BlurLightChangeY
 #pragma kernel DebugSignal
 
 #define NRD_HEADER_ONLY
@@ -150,10 +152,21 @@ RWTexture2D<float4> _RayTracedGINormalRoughness;
 Texture2D<float2> _RayTracedGIMotion;
 RWTexture2D<float4> _RayTracedGIMotionVectors;
 float _RayTracedGIDenoisingRange;
-// x: how much the direct light on every reservoir's history sample changed, y: the larger of its two irradiances.
+// How much the direct light changed on each reservoir's history sample, and on each pixel's traced specular hit: x, the
+// signed change of its luminance, y, the larger of both luminances. Both are in the reservoir grid.
 Texture2D<float2> _RayTracedGILightChange;
+Texture2D<float2> _RayTracedGISpecularLightChange;
+uint2 _RayTracedGILightChangeSize;
+// The change summed over a square around each reservoir, diffuse in xy and specular in zw: first along rows, then columns.
+Texture2D<float4> _RayTracedGILightChangeRows;
+RWTexture2D<float4> _RayTracedGILightChangeBlurOutput;
+Texture2D<float4> _RayTracedGILightChangeBlurred;
 RWTexture2D<float> _RayTracedGIConfidence;
 Texture2D<float> _RayTracedGIPreviousConfidence;
+RWTexture2D<float> _RayTracedGISpecularConfidence;
+Texture2D<float> _RayTracedGIPreviousSpecularConfidence;
+// Receivers below this perceptual roughness trace their specular, so their specular change is measured on its own.
+float _RayTracedGISpecularTraceRoughness;
 // The share of its history a pixel gains back per frame.
 float _RayTracedGIConfidenceRecovery;
 // The share of its history every pixel keeps: with less, the denoiser shows the noise of single frames.
@@ -163,28 +176,58 @@ float _RayTracedGIConfidenceFloor;
 float _RayTracedGIConfidenceScale;
 uint _RayTracedGICheckerboard;
 
-// NRD reads the confidence where a pixel was in the previous frame, so this gathers around where that pixel is now.
-float HistoryConfidence(uint2 pixel, float2 motion)
+// Signed sums let a light that only moves across the square, lighting some samples and leaving others, cancel out.
+#define LIGHT_CHANGE_RADIUS 8
+
+[numthreads(8, 8, 1)]
+void BlurLightChangeX(uint3 id : SV_DispatchThreadID)
 {
-    int2 center = int2(pixel) + int2(round(motion * float2(_RayTracedGITextureSize) / _RayTracedGITextureScale));
-    float2 change = 0.0;
-    for (int y = -2; y <= 2; y++)
+    if (any(id.xy >= _RayTracedGILightChangeSize))
+        return;
+    float4 sum = 0.0;
+    for (int x = -LIGHT_CHANGE_RADIUS; x <= LIGHT_CHANGE_RADIUS; x++)
     {
-        for (int x = -2; x <= 2; x++)
-        {
-            int2 tap = clamp(center + int2(x, y) * 4, 0, int2(_RayTracedGISize) - 1);
-            if (_RayTracedGICheckerboard != 0)
-                tap.x >>= 1;
-            change += _RayTracedGILightChange.Load(int3(tap, 0));
-        }
+        const int2 tap = int2(clamp(int(id.x) + x, 0, int(_RayTracedGILightChangeSize.x) - 1), id.y);
+        sum += float4(_RayTracedGILightChange.Load(int3(tap, 0)), _RayTracedGISpecularLightChange.Load(int3(tap, 0)));
     }
-    float changed = change.y > 0.0 ? change.x / change.y : 0.0;
-    float confidence = changed > 0.0 ? clamp(_RayTracedGIConfidenceScale / changed, _RayTracedGIConfidenceFloor, 1.0) : 1.0;
+    _RayTracedGILightChangeBlurOutput[id.xy] = sum;
+}
+
+[numthreads(8, 8, 1)]
+void BlurLightChangeY(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _RayTracedGILightChangeSize))
+        return;
+    float4 sum = 0.0;
+    for (int y = -LIGHT_CHANGE_RADIUS; y <= LIGHT_CHANGE_RADIUS; y++)
+        sum += _RayTracedGILightChangeRows.Load(int3(id.x, clamp(int(id.y) + y, 0, int(_RayTracedGILightChangeSize.y) - 1), 0));
+    _RayTracedGILightChangeBlurOutput[id.xy] = sum;
+}
+
+float ConfidenceFromChange(float2 change)
+{
+    const float changed = change.y > 0.0 ? abs(change.x) / change.y : 0.0;
+    return changed > 0.0 ? clamp(_RayTracedGIConfidenceScale / changed, _RayTracedGIConfidenceFloor, 1.0) : 1.0;
+}
+
+// NRD reads the confidence where a pixel was in the previous frame, so this looks up the change around where that pixel
+// is now. Returns the diffuse confidence in x and the specular one in y.
+float2 HistoryConfidence(uint2 pixel, float2 motion, bool tracedSpecular)
+{
+    const int2 center = int2(pixel) + int2(round(motion * float2(_RayTracedGITextureSize) / _RayTracedGITextureScale));
+    int2 tap = clamp(center, 0, int2(_RayTracedGISize) - 1);
+    if (_RayTracedGICheckerboard != 0)
+        tap.x >>= 1;
+    const float4 change = _RayTracedGILightChangeBlurred.Load(int3(tap, 0));
+    float2 confidence = float2(ConfidenceFromChange(change.xy), ConfidenceFromChange(tracedSpecular ? change.zw : change.xy));
     // History cannot be older than the change that cut it, so it grows back a frame at a time. The pixel was as far
     // behind in the previous frame's confidence as it is ahead now.
-    int2 previous = int2(pixel) - (center - int2(pixel));
+    const int2 previous = int2(pixel) - (center - int2(pixel));
     if (all(previous >= 0) && all(previous < int2(_RayTracedGISize)))
-        confidence = min(confidence, _RayTracedGIPreviousConfidence.Load(int3(previous, 0)) + _RayTracedGIConfidenceRecovery);
+    {
+        confidence.x = min(confidence.x, _RayTracedGIPreviousConfidence.Load(int3(previous, 0)) + _RayTracedGIConfidenceRecovery);
+        confidence.y = min(confidence.y, _RayTracedGIPreviousSpecularConfidence.Load(int3(previous, 0)) + _RayTracedGIConfidenceRecovery);
+    }
     return confidence;
 }
 
@@ -205,7 +248,10 @@ void PrepareGuides(uint3 id : SV_DispatchThreadID)
     _RayTracedGINormalRoughness[id.xy] = NRD_FrontEnd_PackNormalAndRoughness(valid ? normalize(normal) : float3(0.0, 0.0, 1.0), roughness, 0.0);
     float2 motion = _RayTracedGIMotion.Load(int3(texel, 0));
     _RayTracedGIMotionVectors[id.xy] = float4(motion, 0.0, 0.0);
-    _RayTracedGIConfidence[id.xy] = _RayTracedGIConfidenceScale > 0.0 ? HistoryConfidence(id.xy, motion) : 1.0;
+    const float2 confidence = _RayTracedGIConfidenceScale > 0.0
+        ? HistoryConfidence(id.xy, motion, valid && roughness < _RayTracedGISpecularTraceRoughness) : 1.0;
+    _RayTracedGIConfidence[id.xy] = confidence.x;
+    _RayTracedGISpecularConfidence[id.xy] = confidence.y;
 }
 
 // RTXDI's boiling filter of temporal resampling, as its own pass: the resampling programs are ray generation programs
@@ -276,9 +322,9 @@ void BoilingFilter(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
         _RayTracedGIReservoirs[pointer] = (RayTracedGIPackedReservoir)0;
 }
 
-// Debug views of the light change signal. View 0: the confidence NRD gets, white with full history and red at the
-// minimum. View 1: the share of each reused sample's light that changed, black below 1/1024, then a log scale up to
-// white, and red where all of it changed.
+// Debug views of the light change signal. View 0: a confidence NRD gets, white with full history and red at the minimum.
+// View 1: the share of each reused sample's light that changed, black below 1/1024, then a log scale up to white, and
+// red where all of it changed.
 Texture2D<float> _RayTracedGIDebugConfidence;
 RWTexture2D<float4> _RayTracedGIDebugOutput;
 uint _RayTracedGIDebugView;
@@ -301,7 +347,7 @@ void DebugSignal(uint3 id : SV_DispatchThreadID)
         if (_RayTracedGICheckerboard != 0)
             tap.x >>= 1;
         const float2 change = _RayTracedGILightChange.Load(int3(tap, 0));
-        const float share = change.y > 0.0 ? change.x / change.y : 0.0;
+        const float share = change.y > 0.0 ? abs(change.x) / change.y : 0.0;
         color = share >= 0.999 ? float3(1.0, 0.0, 0.0) : saturate(log2(max(share, 1e-6) * 1024.0) / 10.0).xxx;
     }
     _RayTracedGIDebugOutput[id.xy] = float4(color, 1.0);

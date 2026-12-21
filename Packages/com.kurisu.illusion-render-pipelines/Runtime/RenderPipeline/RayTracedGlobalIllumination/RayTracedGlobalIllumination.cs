@@ -58,6 +58,7 @@ namespace Illusion.Rendering
         DenoiserValidation,
         // The confidence NRD gets: white keeps full history, red is cut to the minimum.
         Confidence,
+        SpecularConfidence,
         // The share of each reused sample's light that changed since the previous frame; red where all of it did.
         LightChange
     }

@@ -86,16 +86,26 @@ namespace Illusion.Rendering
         public RTHandle MotionVectors { get; private set; }
 
         /// <summary>
-        /// Final shading's footprint shift and weight per reservoir.
+        /// How much the direct light changed on each reservoir's history sample, signed, and the larger of both values.
         /// </summary>
         public RTHandle LightChange { get; private set; }
         /// <summary>
-        /// The share of its history the denoiser keeps per pixel.
+        /// The same for each pixel's traced specular hit, zero where specular is resampled.
+        /// </summary>
+        public RTHandle SpecularLightChange { get; private set; }
+        /// <summary>
+        /// The share of its diffuse and specular history the denoiser keeps per pixel.
         /// </summary>
         public RTHandle Confidence { get; private set; }
         public RTHandle PreviousConfidence { get; private set; }
+        public RTHandle SpecularConfidence { get; private set; }
+        public RTHandle PreviousSpecularConfidence { get; private set; }
 
-        public void SwapConfidence() => (Confidence, PreviousConfidence) = (PreviousConfidence, Confidence);
+        public void SwapConfidence()
+        {
+            (Confidence, PreviousConfidence) = (PreviousConfidence, Confidence);
+            (SpecularConfidence, PreviousSpecularConfidence) = (PreviousSpecularConfidence, SpecularConfidence);
+        }
 
         public RTHandle DenoisedDiffuse { get; private set; }
 
@@ -172,6 +182,7 @@ namespace Illusion.Rendering
             DiffuseLighting = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDiffuseLighting");
             SpecularLighting = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGISpecularLighting");
             LightChange = Alloc(GraphicsFormat.R16G16_SFloat, "_RayTracedGILightChange");
+            SpecularLightChange = Alloc(GraphicsFormat.R16G16_SFloat, "_RayTracedGISpecularLightChange");
             PreviousDepth = Alloc(GraphicsFormat.R32_SFloat, "_RayTracedGIPreviousDepth");
             PreviousNormalRoughness = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIPreviousNormalRoughness");
             FrameIndex = 0;
@@ -194,6 +205,8 @@ namespace Illusion.Rendering
             MotionVectors = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIMotionVectors");
             Confidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGIConfidence");
             PreviousConfidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGIPreviousConfidence");
+            SpecularConfidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGISpecularConfidence");
+            PreviousSpecularConfidence = Alloc(GraphicsFormat.R8_UNorm, "_RayTracedGIPreviousSpecularConfidence");
             DenoisedDiffuse = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDenoisedDiffuse");
             if (specular)
                 DenoisedSpecular = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDenoisedSpecular");
@@ -220,6 +233,8 @@ namespace Illusion.Rendering
             RTHandles.Release(MotionVectors);
             RTHandles.Release(Confidence);
             RTHandles.Release(PreviousConfidence);
+            RTHandles.Release(SpecularConfidence);
+            RTHandles.Release(PreviousSpecularConfidence);
             RTHandles.Release(DenoisedDiffuse);
             RTHandles.Release(DenoisedSpecular);
             ViewZ = null;
@@ -227,6 +242,8 @@ namespace Illusion.Rendering
             MotionVectors = null;
             Confidence = null;
             PreviousConfidence = null;
+            SpecularConfidence = null;
+            PreviousSpecularConfidence = null;
             DenoisedDiffuse = null;
             DenoisedSpecular = null;
         }
@@ -312,6 +329,7 @@ namespace Illusion.Rendering
             Reservoirs?.Release();
             SecondarySurfaces?.Release();
             RTHandles.Release(LightChange);
+            RTHandles.Release(SpecularLightChange);
             RTHandles.Release(DiffuseLighting);
             RTHandles.Release(SpecularLighting);
             RTHandles.Release(Accumulation);
@@ -321,6 +339,7 @@ namespace Illusion.Rendering
             Reservoirs = null;
             SecondarySurfaces = null;
             LightChange = null;
+            SpecularLightChange = null;
             DiffuseLighting = null;
             SpecularLighting = null;
             Accumulation = null;

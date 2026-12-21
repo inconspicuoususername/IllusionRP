@@ -59,6 +59,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
             if (inputs.Specular != null)
             {
                 builder.UseTexture(renderGraph.ImportTexture(inputs.Specular));
+                builder.UseTexture(renderGraph.ImportTexture(inputs.SpecularConfidence));
                 builder.UseTexture(renderGraph.ImportTexture(inputs.SpecularOutput), AccessFlags.WriteAll);
             }
             builder.AllowPassCulling(false);
@@ -181,7 +182,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 if (specular)
                 {
                     data.AddResource(ResourceType.IN_SPEC_RADIANCE_HITDIST, Native(ResourceType.IN_SPEC_RADIANCE_HITDIST, inputs.Specular));
-                    data.AddResource(ResourceType.IN_SPEC_CONFIDENCE, Native(ResourceType.IN_SPEC_CONFIDENCE, inputs.Confidence));
+                    data.AddResource(ResourceType.IN_SPEC_CONFIDENCE, Native(ResourceType.IN_SPEC_CONFIDENCE, inputs.SpecularConfidence));
                     data.AddResource(ResourceType.OUT_SPEC_RADIANCE_HITDIST, Native(ResourceType.OUT_SPEC_RADIANCE_HITDIST, inputs.SpecularOutput));
                 }
 

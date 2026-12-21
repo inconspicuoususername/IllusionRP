@@ -91,6 +91,11 @@ void RayGen()
         }
 
         radiance *= visibility;
+        // @IllusionRP: a sample the receiver cannot see, which spatial resampling takes from neighbors that can, is not
+        // kept for the next frame's temporal resampling, so it neither shades this pixel black again nor reads as a change.
+        if (!any(visibility > 0.0))
+            RTXDI_StoreGIReservoir(RTXDI_EmptyGIReservoir(), g_Const.restirGI.reservoirBufferParams, reservoirPosition,
+                g_Const.restirGI.bufferIndices.finalShadingInputBufferIndex);
 
         const SplitBrdf brdf = EvaluateBrdf(primarySurface, reservoir.position);
 

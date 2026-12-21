@@ -25,6 +25,12 @@
 
 #define g_GIConst (t_RayTracedGIConstants[0])
 
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/RayTracedGlobalIllumination/RayTracedGILights.hlsl"
+
+// How much the direct light changed at each pixel's traced specular hit: x, signed, and y, the larger of both. Zero for
+// pixels that resample their specular.
+RWTexture2D<float2> u_SpecularLightChange;
+
 struct SecondarySample
 {
     float3 position;
@@ -424,6 +430,7 @@ void GenerateInitialSample(uint2 reservoirPosition)
     if (!SampleInitialRay(pixel, receiver, lobeDirection, lobePdf, lobeRoughness))
     {
         StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_NONE, (SecondarySample)0, 0.0, 0.0);
+        u_SpecularLightChange[reservoirPosition] = 0.0;
         return;
     }
 
@@ -497,6 +504,7 @@ void GenerateInitialSample(uint2 reservoirPosition)
 
     // A glossy lobe is too narrow for neighbors' and earlier frames' samples to fit it, so it is traced on its own.
     float4 tracedSpecular = 0.0;
+    float2 specularChange = 0.0;
     if (RayTracedGITracesSpecular(receiver.perceptualRoughness))
     {
         RTXDI_RandomSamplerState specularRng = RTXDI_InitRandomSampler(pixel, g_GIConst.runtimeParams.frameIndex, RAY_TRACED_GI_SPECULAR_RANDOM_SEED);
@@ -506,8 +514,15 @@ void GenerateInitialSample(uint2 reservoirPosition)
         {
             const SecondarySample secondary = TraceSecondarySample(pixel, receiver, direction, max(receiver.perceptualRoughness, kMinRoughness));
             tracedSpecular = float4(secondary.radiance * weight, distance(secondary.position, origin));
+            // A fresh ray each frame needs no relighting, but the denoiser's specular history still holds the old light.
+            if (!secondary.environment)
+            {
+                float3 before, after;
+                specularChange = RayTracedGIDirectLight(secondary.position, secondary.normal, before, after);
+            }
         }
     }
+    u_SpecularLightChange[reservoirPosition] = specularChange;
     StoreInitialSample(reservoirPosition, chosenKind, chosen, chosenPdf, tracedSpecular);
 }
 

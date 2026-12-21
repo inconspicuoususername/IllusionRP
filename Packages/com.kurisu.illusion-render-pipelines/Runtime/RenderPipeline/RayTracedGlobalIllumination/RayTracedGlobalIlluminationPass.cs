@@ -67,6 +67,8 @@ namespace Illusion.Rendering
         private readonly int _mergeReflectionKernel;
         private readonly int _boilingFilterKernel;
         private readonly int _debugSignalKernel;
+        private readonly int _blurLightChangeRowsKernel;
+        private readonly int _blurLightChangeColumnsKernel;
 
         private readonly GraphicsBuffer _neighborOffsets;
 
@@ -185,6 +187,7 @@ namespace Illusion.Rendering
             internal TextureHandle DiffuseLighting;
             internal TextureHandle SpecularLighting;
             internal TextureHandle LightChange;
+            internal TextureHandle SpecularLightChange;
             internal GraphicsBuffer Lights;
             internal TrackedLight[] LightsUpload;
             internal int LightCount;
@@ -225,8 +228,17 @@ namespace Illusion.Rendering
             internal TextureHandle NormalRoughness;
             internal TextureHandle MotionVectors;
             internal TextureHandle LightChange;
+            internal TextureHandle SpecularLightChange;
+            internal TextureHandle LightChangeRows;
+            internal TextureHandle LightChangeBlurred;
+            internal int BlurRowsKernel;
+            internal int BlurColumnsKernel;
+            internal int LightChangeWidth;
             internal TextureHandle Confidence;
             internal TextureHandle PreviousConfidence;
+            internal TextureHandle SpecularConfidence;
+            internal TextureHandle PreviousSpecularConfidence;
+            internal float SpecularTraceRoughness;
             internal float ConfidenceScale;
             internal float ConfidenceRecovery;
             internal float ConfidenceFloor;
@@ -323,6 +335,8 @@ namespace Illusion.Rendering
             _mergeReflectionKernel = _compositeShader.FindKernel("MergeReflection");
             _boilingFilterKernel = _compositeShader.FindKernel("BoilingFilter");
             _debugSignalKernel = _compositeShader.FindKernel("DebugSignal");
+            _blurLightChangeRowsKernel = _compositeShader.FindKernel("BlurLightChangeX");
+            _blurLightChangeColumnsKernel = _compositeShader.FindKernel("BlurLightChangeY");
             _denoiser = RayTracedGIDenoiserLoader.Create();
             _upsampleShader = resources.bilateralUpsampleCS;
             _upsampleKernel = _upsampleShader.FindKernel("BilateralUpSampleColor");
@@ -510,6 +524,7 @@ namespace Illusion.Rendering
             constants.RadianceClamp = volume.radianceClamp.value;
             var spot = !offscreenCapture && volume.spotFootprintSampling.value ? lights.BrightestSpot : null;
             constants.RelightCount = relight ? (uint)lights.TrackedLights.Count : 0u;
+            constants.GeometryChanged = world.Scene.TransformsChanged ? 1u : 0u;
             constants.FootprintLightAxisCos = new Vector4(0.0f, 0.0f, 1.0f, 2.0f);
             if (spot)
             {
@@ -570,6 +585,7 @@ namespace Illusion.Rendering
                 passData.DiffuseLighting = diffuseLighting;
                 passData.SpecularLighting = renderGraph.ImportTexture(context.SpecularLighting);
                 passData.LightChange = renderGraph.ImportTexture(context.LightChange);
+                passData.SpecularLightChange = renderGraph.ImportTexture(context.SpecularLightChange);
                 _lights ??= new GraphicsBuffer(GraphicsBuffer.Target.Structured, PathTracingLightCollector.MaxTrackedLights, TrackedLight.Stride) { name = "RayTracedGILights" };
                 passData.Lights = _lights;
                 passData.LightsUpload = _lightsUpload;
@@ -588,6 +604,7 @@ namespace Illusion.Rendering
                 builder.UseTexture(passData.DiffuseLighting, AccessFlags.Write);
                 builder.UseTexture(passData.SpecularLighting, AccessFlags.Write);
                 builder.UseTexture(passData.LightChange, AccessFlags.Write);
+                builder.UseTexture(passData.SpecularLightChange, AccessFlags.Write);
                 builder.UseTexture(passData.PreviousDepth);
                 builder.UseTexture(passData.PreviousNormalRoughness);
                 builder.UseTexture(passData.Motion);
@@ -668,9 +685,25 @@ namespace Illusion.Rendering
                     passData.NormalRoughness = renderGraph.ImportTexture(context.NormalRoughness);
                     passData.MotionVectors = renderGraph.ImportTexture(context.MotionVectors);
                     passData.LightChange = renderGraph.ImportTexture(context.LightChange);
+                    passData.SpecularLightChange = renderGraph.ImportTexture(context.SpecularLightChange);
+                    var blurDesc = new TextureDesc(dispatchWidth, height)
+                    {
+                        colorFormat = GraphicsFormat.R16G16B16A16_SFloat,
+                        enableRandomWrite = true,
+                        name = "_RayTracedGILightChangeRows"
+                    };
+                    passData.LightChangeRows = builder.CreateTransientTexture(blurDesc);
+                    blurDesc.name = "_RayTracedGILightChangeBlurred";
+                    passData.LightChangeBlurred = builder.CreateTransientTexture(blurDesc);
+                    passData.BlurRowsKernel = _blurLightChangeRowsKernel;
+                    passData.BlurColumnsKernel = _blurLightChangeColumnsKernel;
+                    passData.LightChangeWidth = dispatchWidth;
                     context.SwapConfidence();
                     passData.Confidence = renderGraph.ImportTexture(context.Confidence);
                     passData.PreviousConfidence = renderGraph.ImportTexture(context.PreviousConfidence);
+                    passData.SpecularConfidence = renderGraph.ImportTexture(context.SpecularConfidence);
+                    passData.PreviousSpecularConfidence = renderGraph.ImportTexture(context.PreviousSpecularConfidence);
+                    passData.SpecularTraceRoughness = specular ? volume.specularTraceRoughness.value : 0.0f;
                     passData.ConfidenceRecovery = historyValid ? 1.0f / Mathf.Min(DenoiserFrames, denoiserFrames) : 1.0f;
                     // A pixel keeps the frames over which ConfidenceChange of its samples' light changes.
                     passData.ConfidenceScale = confidence
@@ -690,13 +723,28 @@ namespace Illusion.Rendering
                     builder.UseTexture(passData.NormalRoughness, AccessFlags.WriteAll);
                     builder.UseTexture(passData.MotionVectors, AccessFlags.WriteAll);
                     builder.UseTexture(passData.LightChange);
+                    builder.UseTexture(passData.SpecularLightChange);
                     builder.UseTexture(passData.Confidence, AccessFlags.WriteAll);
                     builder.UseTexture(passData.PreviousConfidence);
+                    builder.UseTexture(passData.SpecularConfidence, AccessFlags.WriteAll);
+                    builder.UseTexture(passData.PreviousSpecularConfidence);
                     builder.AllowPassCulling(false);
 
                     builder.SetRenderFunc(static (GuidesPassData data, ComputeGraphContext graphContext) =>
                     {
                         var cmd = graphContext.cmd;
+                        // The light change summed over a square around each reservoir, first along rows, then columns.
+                        cmd.SetComputeIntParams(data.Shader, ShaderIDs._RayTracedGILightChangeSize, data.LightChangeWidth, data.Height);
+                        int rows = data.BlurRowsKernel;
+                        cmd.SetComputeTextureParam(data.Shader, rows, ShaderIDs._RayTracedGILightChange, data.LightChange);
+                        cmd.SetComputeTextureParam(data.Shader, rows, ShaderIDs._RayTracedGISpecularLightChange, data.SpecularLightChange);
+                        cmd.SetComputeTextureParam(data.Shader, rows, ShaderIDs._RayTracedGILightChangeBlurOutput, data.LightChangeRows);
+                        cmd.DispatchCompute(data.Shader, rows, (data.LightChangeWidth + 7) / 8, (data.Height + 7) / 8, 1);
+                        int columns = data.BlurColumnsKernel;
+                        cmd.SetComputeTextureParam(data.Shader, columns, ShaderIDs._RayTracedGILightChangeRows, data.LightChangeRows);
+                        cmd.SetComputeTextureParam(data.Shader, columns, ShaderIDs._RayTracedGILightChangeBlurOutput, data.LightChangeBlurred);
+                        cmd.DispatchCompute(data.Shader, columns, (data.LightChangeWidth + 7) / 8, (data.Height + 7) / 8, 1);
+
                         int kernel = data.Kernel;
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIDepth, data.Depth);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGINormals, data.Normals);
@@ -705,8 +753,11 @@ namespace Illusion.Rendering
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIViewZ, data.ViewZ);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGINormalRoughness, data.NormalRoughness);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIMotionVectors, data.MotionVectors);
-                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGILightChange, data.LightChange);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGILightChangeBlurred, data.LightChangeBlurred);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIConfidence, data.Confidence);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGISpecularConfidence, data.SpecularConfidence);
+                        cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIPreviousSpecularConfidence, data.PreviousSpecularConfidence);
+                        cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGISpecularTraceRoughness, data.SpecularTraceRoughness);
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceScale, data.ConfidenceScale);
                         cmd.SetComputeTextureParam(data.Shader, kernel, ShaderIDs._RayTracedGIPreviousConfidence, data.PreviousConfidence);
                         cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceRecovery, data.ConfidenceRecovery);
@@ -741,6 +792,7 @@ namespace Illusion.Rendering
                     FrameIndex = frameIndex,
                     MaxAccumulatedFrames = denoiserFrames,
                     Confidence = context.Confidence,
+                    SpecularConfidence = context.SpecularConfidence,
                     Validation = context.EnsureValidation(ShowsDenoiserValidation())
                 }, offscreenCapture || !historyValid);
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
@@ -752,7 +804,8 @@ namespace Illusion.Rendering
                     compositeSpecularInput = renderGraph.ImportTexture(context.DenoisedSpecular);
             }
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
-            if (debugView == RayTracedGIDebugView.LightChange || debugView == RayTracedGIDebugView.Confidence && context.Confidence != null)
+            if (debugView == RayTracedGIDebugView.LightChange
+                || debugView is RayTracedGIDebugView.Confidence or RayTracedGIDebugView.SpecularConfidence && context.Confidence != null)
                 _rendererData.RayTracedGIDebugTexture = RecordSignalDebug(renderGraph, context, debugView, width, height, checkerboard, confidenceFloor);
 #endif
 
@@ -936,14 +989,15 @@ namespace Illusion.Rendering
                 enableRandomWrite = true,
                 name = "_RayTracedGILightChangeDebug"
             });
-            bool confidence = debugView == RayTracedGIDebugView.Confidence;
+            bool confidence = debugView is RayTracedGIDebugView.Confidence or RayTracedGIDebugView.SpecularConfidence;
             using var builder = renderGraph.AddComputePass<SignalDebugPassData>("Ray Traced GI Light Change Debug", out var passData, _signalDebugSampler);
             passData.Shader = _compositeShader;
             passData.Kernel = _debugSignalKernel;
             passData.View = confidence ? 0 : 1;
             passData.LightChange = renderGraph.ImportTexture(context.LightChange);
             // The kernel binds both, so without a confidence the light change stands in for it.
-            passData.Confidence = confidence ? renderGraph.ImportTexture(context.Confidence) : passData.LightChange;
+            passData.Confidence = !confidence ? passData.LightChange
+                : renderGraph.ImportTexture(debugView == RayTracedGIDebugView.Confidence ? context.Confidence : context.SpecularConfidence);
             passData.Output = output;
             passData.ConfidenceFloor = confidenceFloor;
             passData.Checkerboard = checkerboard;
@@ -1175,6 +1229,8 @@ namespace Illusion.Rendering
             BindReceiver(cmd, initial, data);
             initial.SetBuffer(cmd, ShaderIDs.u_SecondaryGBuffer, data.SecondarySurfaces);
             initial.SetBuffer(cmd, ShaderIDs.u_GIReservoirs, data.Reservoirs);
+            initial.SetTexture(cmd, ShaderIDs.u_SpecularLightChange, data.SpecularLightChange);
+            initial.SetBuffer(cmd, ShaderIDs.t_RayTracedGILights, data.Lights);
             if (data.RadianceCache) BindCache(cmd, initial, data);
             data.InlineInitialDispatch.Dispatch(cmd, data.DispatchWidth, data.Height);
         }
@@ -1558,6 +1614,15 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIBufferIndex = Shader.PropertyToID("_RayTracedGIBufferIndex");
             public static readonly int u_DiffuseLighting = Shader.PropertyToID("u_DiffuseLighting");
             public static readonly int u_LightChange = Shader.PropertyToID("u_LightChange");
+            public static readonly int u_SpecularLightChange = Shader.PropertyToID("u_SpecularLightChange");
+            public static readonly int _RayTracedGISpecularLightChange = Shader.PropertyToID("_RayTracedGISpecularLightChange");
+            public static readonly int _RayTracedGILightChangeSize = Shader.PropertyToID("_RayTracedGILightChangeSize");
+            public static readonly int _RayTracedGILightChangeRows = Shader.PropertyToID("_RayTracedGILightChangeRows");
+            public static readonly int _RayTracedGILightChangeBlurOutput = Shader.PropertyToID("_RayTracedGILightChangeBlurOutput");
+            public static readonly int _RayTracedGILightChangeBlurred = Shader.PropertyToID("_RayTracedGILightChangeBlurred");
+            public static readonly int _RayTracedGISpecularConfidence = Shader.PropertyToID("_RayTracedGISpecularConfidence");
+            public static readonly int _RayTracedGIPreviousSpecularConfidence = Shader.PropertyToID("_RayTracedGIPreviousSpecularConfidence");
+            public static readonly int _RayTracedGISpecularTraceRoughness = Shader.PropertyToID("_RayTracedGISpecularTraceRoughness");
             public static readonly int t_RayTracedGILights = Shader.PropertyToID("t_RayTracedGILights");
             public static readonly int _RayTracedGILightChange = Shader.PropertyToID("_RayTracedGILightChange");
             public static readonly int _RayTracedGIConfidence = Shader.PropertyToID("_RayTracedGIConfidence");

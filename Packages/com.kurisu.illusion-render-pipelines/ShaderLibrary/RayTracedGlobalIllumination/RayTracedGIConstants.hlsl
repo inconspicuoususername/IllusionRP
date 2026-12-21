@@ -50,6 +50,8 @@ struct RayTracedGIConstants
     float4 footprintLightPositionRange;
     // xyz: axis, w: cosine of the half cone angle, above 1 without such a light.
     float4 footprintLightAxisCos;
+    // Nonzero when an instance of the scene moved since the previous frame.
+    uint geometryChanged;
 };
 
 StructuredBuffer<RayTracedGIConstants> t_RayTracedGIConstants;
