@@ -4,7 +4,7 @@
 |---|---|
 | Version | 1.4.4 |
 | Status | Living |
-| Date | 2026-10-24 |
+| Date | 2026-12-21 |
 | Related Specs | [Ray Tracing Scene](ray-tracing-scene.md), [Inline Ray Tracing](inline-ray-tracing.md), [Path Tracing](path-tracing.md), [Rendering Pipeline](rendering-pipeline.md), [Render Resources](render-resources.md), [Materials and Shaders](materials-and-shaders.md), [Shader Variant Stripping](shader-variant-stripping.md) |
 
 Ray traced global illumination (RTGI) adds indirect diffuse and indirect specular lighting to raster cameras. The raster opaque prepass provides the receiving surface; rays from it are traced through the same [ray tracing scene](ray-tracing-scene.md), materials and lights as [path tracing](path-tracing.md); ReSTIR GI reuses the resulting samples across neighboring pixels and frames; NRD denoises them; and the Forward materials consume the result through the existing indirect lighting seams. Raster direct lighting, shadows, material response and subsurface scattering are unchanged.
@@ -119,6 +119,7 @@ Quality mode only.
 - **Unavailable backend.** An unavailable device or denoiser backend reports its reason once and leaves the camera on its non-RTGI path.
 - **Validation.** In the Editor and development builds, a validation switch averages the published result over frames while the view, scene and lights stay unchanged, so it converges to the estimate it is sampling.
 - **Radiance cache views.** In the Editor and development builds, debug views replace the final image of a Quality mode camera with its radiance cache: the voxel and level of each receiver, the occupancy of the hash table, and how far each receiver's lookup probes. Performance mode cameras keep their image.
+- **Denoiser views.** In the Editor and development builds, debug views replace the final image with the denoiser's validation layer, the per-pixel confidence the denoiser receives, or the share of each reused sample's light that changed since the previous frame. The validation layer and confidence exist only while an NRD denoiser runs.
 
 ## Frame order
 

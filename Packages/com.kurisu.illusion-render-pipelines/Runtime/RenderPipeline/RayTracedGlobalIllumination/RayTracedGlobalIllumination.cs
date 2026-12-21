@@ -55,7 +55,11 @@ namespace Illusion.Rendering
         CacheOccupancy,
         HashCollisions,
         // NRD's validation layer: its inputs and accumulated history, in a 4x4 grid.
-        DenoiserValidation
+        DenoiserValidation,
+        // The confidence NRD gets: white keeps full history, red is cut to the minimum.
+        Confidence,
+        // The share of each reused sample's light that changed since the previous frame; red where all of it did.
+        LightChange
     }
 
     [Serializable]

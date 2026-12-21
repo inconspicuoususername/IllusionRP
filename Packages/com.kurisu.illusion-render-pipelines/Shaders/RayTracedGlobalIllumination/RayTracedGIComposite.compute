@@ -5,6 +5,7 @@
 #pragma kernel CompositeSpecular
 #pragma kernel MergeReflection
 #pragma kernel BoilingFilter
+#pragma kernel DebugSignal
 
 #define NRD_HEADER_ONLY
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/NRD/NRD.hlsli"
@@ -273,4 +274,35 @@ void BoilingFilter(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
     // An all-zero reservoir has M = 0, which RTXDI treats as empty.
     if (inside && weight > average * _RayTracedGIBoilingFilterMultiplier)
         _RayTracedGIReservoirs[pointer] = (RayTracedGIPackedReservoir)0;
+}
+
+// Debug views of the light change signal. View 0: the confidence NRD gets, white with full history and red at the
+// minimum. View 1: the share of each reused sample's light that changed, black below 1/1024, then a log scale up to
+// white, and red where all of it changed.
+Texture2D<float> _RayTracedGIDebugConfidence;
+RWTexture2D<float4> _RayTracedGIDebugOutput;
+uint _RayTracedGIDebugView;
+
+[numthreads(8, 8, 1)]
+void DebugSignal(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _RayTracedGISize))
+        return;
+
+    float3 color;
+    if (_RayTracedGIDebugView == 0)
+    {
+        const float confidence = _RayTracedGIDebugConfidence.Load(int3(id.xy, 0));
+        color = confidence <= _RayTracedGIConfidenceFloor + 1.0 / 255.0 ? float3(1.0, 0.0, 0.0) : confidence.xxx;
+    }
+    else
+    {
+        uint2 tap = id.xy;
+        if (_RayTracedGICheckerboard != 0)
+            tap.x >>= 1;
+        const float2 change = _RayTracedGILightChange.Load(int3(tap, 0));
+        const float share = change.y > 0.0 ? change.x / change.y : 0.0;
+        color = share >= 0.999 ? float3(1.0, 0.0, 0.0) : saturate(log2(max(share, 1e-6) * 1024.0) / 10.0).xxx;
+    }
+    _RayTracedGIDebugOutput[id.xy] = float4(color, 1.0);
 }

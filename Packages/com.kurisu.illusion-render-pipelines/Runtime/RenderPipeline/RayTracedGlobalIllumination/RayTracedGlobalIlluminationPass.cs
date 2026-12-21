@@ -66,6 +66,7 @@ namespace Illusion.Rendering
 
         private readonly int _mergeReflectionKernel;
         private readonly int _boilingFilterKernel;
+        private readonly int _debugSignalKernel;
 
         private readonly GraphicsBuffer _neighborOffsets;
 
@@ -114,6 +115,7 @@ namespace Illusion.Rendering
         private readonly ProfilingSampler _reflectionSampler = new("Ray Traced GI Reflection");
 
         private readonly ProfilingSampler _cacheDebugSampler = new("Ray Traced GI Radiance Cache Debug");
+        private readonly ProfilingSampler _signalDebugSampler = new("Ray Traced GI Light Change Debug");
 
         private class ReflectionPassData
         {
@@ -236,6 +238,20 @@ namespace Illusion.Rendering
             internal Vector4 TextureSizeAndScale;
         }
 
+        private class SignalDebugPassData
+        {
+            internal ComputeShader Shader;
+            internal int Kernel;
+            internal int View;
+            internal TextureHandle Confidence;
+            internal TextureHandle LightChange;
+            internal TextureHandle Output;
+            internal float ConfidenceFloor;
+            internal bool Checkerboard;
+            internal int Width;
+            internal int Height;
+        }
+
         private class CacheDebugPassData
         {
             internal ComputeShader Shader;
@@ -306,6 +322,7 @@ namespace Illusion.Rendering
             _compositeSpecularKernel = _compositeShader.FindKernel("CompositeSpecular");
             _mergeReflectionKernel = _compositeShader.FindKernel("MergeReflection");
             _boilingFilterKernel = _compositeShader.FindKernel("BoilingFilter");
+            _debugSignalKernel = _compositeShader.FindKernel("DebugSignal");
             _denoiser = RayTracedGIDenoiserLoader.Create();
             _upsampleShader = resources.bilateralUpsampleCS;
             _upsampleKernel = _upsampleShader.FindKernel("BilateralUpSampleColor");
@@ -626,7 +643,7 @@ namespace Illusion.Rendering
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             var debugView = IllusionRuntimeRenderingConfig.Get().RayTracedGlobalIlluminationDebugView;
-            if (radianceCache && debugView is not (RayTracedGIDebugView.None or RayTracedGIDebugView.DenoiserValidation))
+            if (radianceCache && debugView is RayTracedGIDebugView.HashGrid or RayTracedGIDebugView.CacheOccupancy or RayTracedGIDebugView.HashCollisions)
                 _rendererData.RayTracedGIDebugTexture = RecordCacheDebug(renderGraph, context, constants.View, resourceData.cameraNormalsTexture,
                     debugView, textureWidth, textureHeight);
 #endif
@@ -635,6 +652,7 @@ namespace Illusion.Rendering
             var compositeSpecularInput = renderGraph.ImportTexture(context.SpecularLighting);
             if (rayReconstruction && specular)
                 frameData.GetOrCreate<RayReconstructionGuides>().SpecularHit = compositeSpecularInput;
+            float confidenceFloor = Mathf.Min(1.0f, volume.lightChangeMinHistory.value / (float)Mathf.Min(DenoiserFrames, denoiserFrames));
             if (denoise)
             {
                 float denoisingRange = camera.farClipPlane;
@@ -657,7 +675,7 @@ namespace Illusion.Rendering
                     // A pixel keeps the frames over which ConfidenceChange of its samples' light changes.
                     passData.ConfidenceScale = confidence
                         ? ConfidenceChange / (sensitivity * Mathf.Min(DenoiserFrames, denoiserFrames)) : 0.0f;
-                    passData.ConfidenceFloor = Mathf.Min(1.0f, volume.lightChangeMinHistory.value / (float)Mathf.Min(DenoiserFrames, denoiserFrames));
+                    passData.ConfidenceFloor = confidenceFloor;
                     passData.Checkerboard = checkerboard;
                     passData.View = constants.View;
                     passData.DenoisingRange = denoisingRange;
@@ -733,6 +751,10 @@ namespace Illusion.Rendering
                 if (specular)
                     compositeSpecularInput = renderGraph.ImportTexture(context.DenoisedSpecular);
             }
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            if (debugView == RayTracedGIDebugView.LightChange || debugView == RayTracedGIDebugView.Confidence && context.Confidence != null)
+                _rendererData.RayTracedGIDebugTexture = RecordSignalDebug(renderGraph, context, debugView, width, height, checkerboard, confidenceFloor);
+#endif
 
             var config = IllusionRuntimeRenderingConfig.Get();
             int stateHash = HashCode.Combine(worldToView, projection, world.Scene.SceneHash, _scene.Lights.Hash,
@@ -898,6 +920,49 @@ namespace Illusion.Rendering
                 cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIFarDepth, data.FarDepth);
                 cmd.SetComputeIntParams(data.Shader, ShaderIDs._RayTracedGIDebugSize, data.Width, data.Height);
                 cmd.SetComputeIntParam(data.Shader, ShaderIDs._RayTracedGIDebugView, data.View);
+                cmd.DispatchCompute(data.Shader, data.Kernel, (data.Width + 7) / 8, (data.Height + 7) / 8, 1);
+            });
+            return output;
+        }
+#endif
+
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+        private TextureHandle RecordSignalDebug(RenderGraph renderGraph, RayTracedGlobalIlluminationContext context, RayTracedGIDebugView debugView,
+            int width, int height, bool checkerboard, float confidenceFloor)
+        {
+            var output = renderGraph.CreateTexture(new TextureDesc(width, height)
+            {
+                colorFormat = GraphicsFormat.R8G8B8A8_UNorm,
+                enableRandomWrite = true,
+                name = "_RayTracedGILightChangeDebug"
+            });
+            bool confidence = debugView == RayTracedGIDebugView.Confidence;
+            using var builder = renderGraph.AddComputePass<SignalDebugPassData>("Ray Traced GI Light Change Debug", out var passData, _signalDebugSampler);
+            passData.Shader = _compositeShader;
+            passData.Kernel = _debugSignalKernel;
+            passData.View = confidence ? 0 : 1;
+            passData.LightChange = renderGraph.ImportTexture(context.LightChange);
+            // The kernel binds both, so without a confidence the light change stands in for it.
+            passData.Confidence = confidence ? renderGraph.ImportTexture(context.Confidence) : passData.LightChange;
+            passData.Output = output;
+            passData.ConfidenceFloor = confidenceFloor;
+            passData.Checkerboard = checkerboard;
+            passData.Width = width;
+            passData.Height = height;
+            builder.UseTexture(passData.LightChange);
+            if (confidence)
+                builder.UseTexture(passData.Confidence);
+            builder.UseTexture(passData.Output, AccessFlags.Write);
+            builder.SetRenderFunc(static (SignalDebugPassData data, ComputeGraphContext graphContext) =>
+            {
+                var cmd = graphContext.cmd;
+                cmd.SetComputeTextureParam(data.Shader, data.Kernel, ShaderIDs._RayTracedGIDebugConfidence, data.Confidence);
+                cmd.SetComputeTextureParam(data.Shader, data.Kernel, ShaderIDs._RayTracedGILightChange, data.LightChange);
+                cmd.SetComputeTextureParam(data.Shader, data.Kernel, ShaderIDs._RayTracedGIDebugOutput, data.Output);
+                cmd.SetComputeFloatParam(data.Shader, ShaderIDs._RayTracedGIConfidenceFloor, data.ConfidenceFloor);
+                cmd.SetComputeIntParam(data.Shader, ShaderIDs._RayTracedGICheckerboard, data.Checkerboard ? 1 : 0);
+                cmd.SetComputeIntParam(data.Shader, ShaderIDs._RayTracedGIDebugView, data.View);
+                cmd.SetComputeIntParams(data.Shader, ShaderIDs._RayTracedGISize, data.Width, data.Height);
                 cmd.DispatchCompute(data.Shader, data.Kernel, (data.Width + 7) / 8, (data.Height + 7) / 8, 1);
             });
             return output;
@@ -1485,6 +1550,7 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIDebugCameraPosition = Shader.PropertyToID("_RayTracedGIDebugCameraPosition");
             public static readonly int _RayTracedGIDebugSize = Shader.PropertyToID("_RayTracedGIDebugSize");
             public static readonly int _RayTracedGIDebugView = Shader.PropertyToID("_RayTracedGIDebugView");
+            public static readonly int _RayTracedGIDebugConfidence = Shader.PropertyToID("_RayTracedGIDebugConfidence");
             public static readonly int u_GIReservoirs = Shader.PropertyToID("u_GIReservoirs");
             public static readonly int _RayTracedGIReservoirs = Shader.PropertyToID("_RayTracedGIReservoirs");
             public static readonly int _RayTracedGIReservoirLayout = Shader.PropertyToID("_RayTracedGIReservoirLayout");
