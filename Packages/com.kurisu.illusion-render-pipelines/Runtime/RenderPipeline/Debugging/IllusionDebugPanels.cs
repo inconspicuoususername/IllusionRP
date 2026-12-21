@@ -121,6 +121,8 @@ namespace Illusion.Rendering
             yield return Section("Neural Rendering and Path Tracing",
                 Toggle("DLSS Neural Rendering", "The optional full-resolution DLSS Neural Rendering pass.",
                     c => c.EnableDLSSNeuralRendering, (c, v) => c.EnableDLSSNeuralRendering = v),
+                Toggle("DLSS Ray Reconstruction", "Ray Reconstruction while it is the camera's upscaler. Off, the frame is not anti-aliased and ray traced GI uses its own denoiser.",
+                    c => c.EnableRayReconstruction, (c, v) => c.EnableRayReconstruction = v),
                 Toggle("Path Tracing", "Path tracing for cameras with an active Path Tracing Volume.",
                     c => c.EnablePathTracing, (c, v) => c.EnablePathTracing = v));
             yield return Section("Graphics API",
@@ -145,7 +147,7 @@ namespace Illusion.Rendering
                     c => c.EnableVrsDebug, (c, v) => c.EnableVrsDebug = v),
                 Toggle("PRT Cascades", "Color pixels by the PRT camera cascades that light them (red, yellow, green, blue from fine to coarse; grey falls back).",
                     c => c.EnablePRTCascadesDebug, (c, v) => c.EnablePRTCascadesDebug = v),
-                Choice("Ray Traced GI Radiance Cache", "Visualize the radiance cache of Quality mode ray traced global illumination.",
+                Choice("Ray Traced GI", "Visualize the radiance cache of Quality mode ray traced global illumination, or NRD's validation layer: normals, roughness, view Z, motion vectors against the camera's motion (black where they agree), and accumulated frames (diffuse in viewport 8, specular in 11). Needs an NRD denoiser and DLSS Ray Reconstruction off.",
                     c => c.RayTracedGlobalIlluminationDebugView, (c, v) => c.RayTracedGlobalIlluminationDebugView = v),
                 Toggle("Area Light Shadow Atlas", "Overlay the area light shadow atlas.",
                     c => c.EnableAreaLightShadowAtlasDebug, (c, v) => c.EnableAreaLightShadowAtlasDebug = v),

@@ -62,14 +62,21 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
         // The Halton sequence NVIDIA recommends, with more phases the more the frame is upscaled.
         public override void CalculateJitter(int frameIndex, float upscaleRatio, out Vector2 jitter, out bool allowScaling)
         {
+            allowScaling = false;
+            if (!RayReconstructionUpscaler.IsEnabled)
+            {
+                jitter = Vector2.zero;
+                return;
+            }
             int phases = Mathf.FloorToInt(8.0f * upscaleRatio * upscaleRatio + 0.5f);
             int index = frameIndex % Mathf.Max(phases, 1) + 1;
             jitter = new Vector2(HaltonSequence.Get(index, 2) - 0.5f, HaltonSequence.Get(index, 3) - 0.5f);
-            allowScaling = false;
         }
 
         public override float CalculateMipBias(Vector2Int preUpscaleResolution, Vector2Int postUpscaleResolution)
         {
+            if (!RayReconstructionUpscaler.IsEnabled)
+                return 0.0f;
             float x = Mathf.Log((float)preUpscaleResolution.x / postUpscaleResolution.x, 2.0f);
             float y = Mathf.Log((float)preUpscaleResolution.y / postUpscaleResolution.y, 2.0f);
             return Mathf.Min(x, y) - 1.0f;
@@ -78,6 +85,9 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
         public override UpscalerResolutionInfo GetResolutionInfo(Vector2Int displayResolution, UpscalerOptions options)
         {
             var quality = (options as RayReconstructionOptions)?.quality ?? RayReconstructionQualityMode.DLAA;
+            // Switched off, nothing upscales, so the frame renders at the display resolution.
+            if (!RayReconstructionUpscaler.IsEnabled)
+                quality = RayReconstructionQualityMode.DLAA;
             float scale = quality switch
             {
                 RayReconstructionQualityMode.Quality => 2.0f / 3.0f,
@@ -93,7 +103,15 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
         public override void RecordRenderGraph(RenderGraph renderGraph, ContextContainer frameData)
         {
             var io = frameData.Get<UpscalingIO>();
-            if (io.context is not Context context || !frameData.Contains<RayReconstructionGuides>())
+            if (io.context is not Context context)
+                return;
+            // A history from before it was switched off would smear into the first frames.
+            if (!RayReconstructionUpscaler.IsEnabled)
+            {
+                context.SkippedFrame = true;
+                return;
+            }
+            if (!frameData.Contains<RayReconstructionGuides>())
                 return;
             var guides = frameData.Get<RayReconstructionGuides>();
             if (!guides.IsValid)
@@ -147,7 +165,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                     motionVectorScale = Vector2.one,
                     worldToView = io.viewMatrices[0],
                     viewToClip = io.projectionMatrices[0],
-                    Reset = io.resetHistory,
+                    Reset = io.resetHistory || context.SkippedFrame,
                     SpecularMotion = true
                 };
                 passData.Color = io.cameraColor;
@@ -184,6 +202,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 });
             }
 
+            context.SkippedFrame = false;
             io.cameraColor = output;
         }
 
@@ -196,6 +215,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
             private readonly uint _preset;
 
             public readonly RayReconstruction RayReconstruction = new();
+
+            public bool SkippedFrame;
 
             public Context(RayReconstructionOptions options, Vector2Int displayResolution)
             {

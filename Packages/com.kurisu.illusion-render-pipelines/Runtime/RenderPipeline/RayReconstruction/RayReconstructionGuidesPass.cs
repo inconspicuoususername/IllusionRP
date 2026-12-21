@@ -15,7 +15,11 @@ namespace Illusion.Rendering
         public const string Name = "DLSS Ray Reconstruction";
 
         // Ray Reconstruction denoises the frame itself, so effects leave their noise to it while this is true.
-        public static bool IsActive(ContextContainer frameData) => UniversalRenderingUtility.GetActiveTemporalUpscalerId(frameData) == Id;
+        public static bool IsActive(ContextContainer frameData) =>
+            IsEnabled && UniversalRenderingUtility.GetActiveTemporalUpscalerId(frameData) == Id;
+
+        // Switched off in the Rendering Debugger, the upscaler stays selected but neither jitters nor runs.
+        public static bool IsEnabled => IllusionRuntimeRenderingConfig.Get().EnableRayReconstruction;
     }
 
     /// <summary>

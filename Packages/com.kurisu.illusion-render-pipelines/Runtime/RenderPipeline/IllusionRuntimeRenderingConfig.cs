@@ -103,6 +103,13 @@ namespace Illusion.Rendering
         [ConfigVariable("r.dlssnr")]
         public bool EnableDLSSNeuralRendering { get; set; } = true;
 
+        /// <summary>
+        /// Whether DLSS Ray Reconstruction runs while it is the camera's upscaler. Off, the frame is neither jittered nor
+        /// anti-aliased, and ray traced GI uses its own denoiser.
+        /// </summary>
+        [ConfigVariable("r.dlssrr")]
+        public bool EnableRayReconstruction { get; set; } = true;
+
         /// <summary>Editor input visualization for DLSS Neural Rendering.</summary>
         [ConfigVariable("r.debug.dlssnr", IsEditor = true)]
         public DLSSNeuralRenderingDebugMode DLSSNeuralRenderingDebugMode { get; set; } =
