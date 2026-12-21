@@ -286,11 +286,14 @@ SecondarySample TraceSecondarySample(uint2 pixel, RayTracedGIReceiver receiver, 
                 }
 #if defined(RAY_TRACED_GI_RADIANCE_CACHE)
                 // Emissive hits stay path tracing vertices, so that their emission keeps its weight against light sampling.
+                // So does the sample's own hit: its direct light is traced, where the cache would lag behind a moving
+                // light and blur its edge over a voxel.
                 const float3 faceNormal = PathTracingUnpackNormal(payload.normalFace);
                 const float3 hitPosition = ray.Origin + ray.Direction * payload.hitT;
                 const float3 hitNormal = dot(faceNormal, ray.Direction) < 0.0 ? faceNormal : -faceNormal;
                 float3 cachedRadiance;
-                if (!any(PathTracingUnpackHalf4(payload.emissionMetallic).rgb > 0.0)
+                if (!firstBounce
+                    && !any(PathTracingUnpackHalf4(payload.emissionMetallic).rgb > 0.0)
                     && !PathTracingHasSurfaceFlag(payload, PT_SURFACE_LIGHT_EMITTER)
                     && RayTracedGIQueryCache(hitPosition, hitNormal, payload.hitT, pathRoughness, cachedRadiance))
                 {
