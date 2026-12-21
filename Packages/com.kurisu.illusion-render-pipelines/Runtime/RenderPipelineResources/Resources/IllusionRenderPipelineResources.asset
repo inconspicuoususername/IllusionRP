@@ -48,6 +48,8 @@ MonoBehaviour:
   pathTracingOutputShader: {fileID: 4800000, guid: 22f5bcce2a1bc214ba7815741055f203, type: 3}
   rayTracedGICompositeCS: {fileID: 7200000, guid: 4af58f3442d50cf42a384eb34952576f, type: 3}
   rayTracedGIRadianceCacheCS: {fileID: 7200000, guid: 5606cd7582bfac444925849b31ebc1e1, type: 3}
+  rayReconstructionGuidesShader: {fileID: 4800000, guid: a7e5bdd1aafe4ba7945a195727714d8d, type: 3}
+  rayReconstructionGuidesCS: {fileID: 7200000, guid: c19aaf87b01e4cabbfeae7bc0bd01e86, type: 3}
   areaLightShadowClearShader: {fileID: 4800000, guid: 32b46714b5c24e46b554b9f31b673958, type: 3}
   filterAreaLightCookiesShader: {fileID: 4800000, guid: 7f323cb18e9e629060cebadd3c2b7f64, type: 3}
   areaLightEmissiveMeshShader: {fileID: 4800000, guid: 5dac763599bb42239ac8c22b5ebae63b, type: 3}

@@ -373,6 +373,9 @@ namespace Illusion.Rendering
         // Render screen space reflections for transparent surfaces.
         public const RenderPassEvent TransparentScreenSpaceReflectionPass = RenderPassEvent.AfterRenderingOpaques + 3;
 
+        // Albedo, normal and motion guides for DLSS Ray Reconstruction, after ray traced GI wrote its specular hits.
+        public const RenderPassEvent RayReconstructionGuidesPass = RenderPassEvent.AfterRenderingOpaques + 4;
+
         // ==================================== Transparency =============================================== //
         public const RenderPassEvent OrderIndependentTransparentPass = RenderPassEvent.AfterRenderingTransparents + 1;
 
@@ -387,6 +390,9 @@ namespace Illusion.Rendering
         public const RenderPassEvent ColorPyramidPass = RenderPassEvent.AfterRenderingTransparents + 5;
 
         public const RenderPassEvent PathTracingPass = RenderPassEvent.AfterRenderingTransparents + 6;
+
+        // Runs DLSS Ray Reconstruction where URP post-processing would, when the renderer has none, before fog and exposure.
+        public const RenderPassEvent RayReconstructionPass = RenderPassEvent.AfterRenderingTransparents + 7;
 
         // =================================== Post Processing ============================================= //
         public const RenderPassEvent SunShaftsPass = RenderPassEvent.BeforeRenderingPostProcessing - 4;

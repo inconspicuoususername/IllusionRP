@@ -1,0 +1,36 @@
+// Converts the camera's depth, normals and motion vectors into the guides DLSS Ray Reconstruction reads.
+#pragma only_renderers d3d11 vulkan
+#pragma kernel PrepareGuides
+
+Texture2D<float> _RayReconstructionDepth;
+Texture2D<float4> _RayReconstructionNormals;
+Texture2D<float4> _RayReconstructionForwardGBuffer;
+Texture2D<float2> _RayReconstructionMotion;
+// xy: the reflection's motion in URP's convention, where z is set.
+Texture2D<float4> _RayReconstructionSpecularMotionInput;
+RWTexture2D<float> _RayReconstructionDepthOutput;
+RWTexture2D<float4> _RayReconstructionNormalRoughness;
+RWTexture2D<float2> _RayReconstructionMotionVectors;
+RWTexture2D<float2> _RayReconstructionSpecularMotionVectors;
+uint2 _RayReconstructionSize;
+
+// The world normal and perceptual roughness, and both motion vectors in pixels toward the previous frame.
+[numthreads(8, 8, 1)]
+void PrepareGuides(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _RayReconstructionSize))
+        return;
+
+    int3 texel = int3(id.xy, 0);
+    float3 normal = _RayReconstructionNormals.Load(texel).xyz;
+    normal = dot(normal, normal) > 1e-6 ? normalize(normal) : float3(0.0, 0.0, 1.0);
+    float roughness = 1.0 - _RayReconstructionForwardGBuffer.Load(texel).r;
+    float2 size = float2(_RayReconstructionSize);
+    float2 motion = -_RayReconstructionMotion.Load(texel) * size;
+    float4 specular = _RayReconstructionSpecularMotionInput.Load(texel);
+
+    _RayReconstructionDepthOutput[id.xy] = _RayReconstructionDepth.Load(texel);
+    _RayReconstructionNormalRoughness[id.xy] = float4(normal, roughness);
+    _RayReconstructionMotionVectors[id.xy] = motion;
+    _RayReconstructionSpecularMotionVectors[id.xy] = specular.z > 0.0 ? -specular.xy * size : motion;
+}

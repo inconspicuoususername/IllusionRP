@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Reflection;
 using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.RenderGraphModule.Util;
 using UnityEngine.Rendering.Universal.Internal;
 
 namespace UnityEngine.Rendering.Universal
@@ -52,6 +53,89 @@ namespace UnityEngine.Rendering.Universal
             return depthTexture;
         }
         
+        /// <summary>
+        /// The ID of the temporal upscaler URP runs for this camera instead of TAA, or null when it runs none.
+        /// </summary>
+        public static string GetActiveTemporalUpscalerId(ContextContainer frameData)
+        {
+            var upscaler = frameData.Get<UniversalPostProcessingData>().activeUpscaler;
+            var cameraData = frameData.Get<UniversalCameraData>();
+            if (upscaler == null || !upscaler.isTemporal || cameraData.imageScalingMode != ImageScalingMode.Upscaling
+                || !cameraData.IsTemporalAAEnabled())
+                return null;
+            return upscaler.upscalerId;
+        }
+
+        private static FieldInfo _postProcessFieldInfo;
+
+        private static bool _warnedInPlaceUpscaling;
+
+        /// <summary>
+        /// Runs the active temporal upscaler on the camera color in place, for renderers without URP post-processing, which is
+        /// where URP would otherwise run it. Only works while the upscaler renders at the display resolution.
+        /// </summary>
+        /// <returns>False when URP runs the upscaler itself, or it could not run here.</returns>
+        public static bool RecordTemporalUpscalerInPlace(RenderGraph renderGraph, ContextContainer frameData)
+        {
+            var cameraData = frameData.Get<UniversalCameraData>();
+            var resourceData = frameData.Get<UniversalResourceData>();
+            var upscaler = frameData.Get<UniversalPostProcessingData>().activeUpscaler;
+            if (upscaler == null || cameraData.renderer is not UniversalRenderer renderer)
+                return false;
+            _postProcessFieldInfo ??= typeof(UniversalRenderer).GetField("m_PostProcess", BindingFlags.Instance | BindingFlags.NonPublic);
+            if (_postProcessFieldInfo?.GetValue(renderer) != null)
+                return false;
+            if (!cameraData.camera.TryGetComponent<UniversalAdditionalCameraData>(out var additionalCameraData)
+                || additionalCameraData.motionVectorsPersistentData is not { } motionData)
+                return false;
+
+            var color = resourceData.cameraColor;
+            var colorDesc = color.GetDescriptor(renderGraph);
+            var renderSize = new Vector2Int(cameraData.cameraTargetDescriptor.width, cameraData.cameraTargetDescriptor.height);
+            var displaySize = new Vector2Int(cameraData.pixelWidth, cameraData.pixelHeight);
+            if (renderSize != displaySize || colorDesc.msaaSamples != MSAASamples.None)
+            {
+                if (!_warnedInPlaceUpscaling)
+                {
+                    _warnedInPlaceUpscaling = true;
+                    Debug.LogWarning($"'{upscaler.name}' can only run at the display resolution (with MSAA off) on a renderer without URP post-processing.");
+                }
+                return false;
+            }
+
+            var io = frameData.Create<UpscalingIO>();
+            io.cameraColor = color;
+            io.cameraDepth = resourceData.cameraDepth;
+            io.motionVectorColor = resourceData.motionVectorColor;
+            io.motionVectorDomain = UpscalingIO.MotionVectorDomain.NDC;
+            io.motionVectorDirection = UpscalingIO.MotionVectorDirection.PreviousFrameToCurrentFrame;
+            io.motionVectorTextureSize = renderSize;
+            io.preUpscaleResolution = io.maxPreUpscaleResolution = io.previousPreUpscaleResolution = renderSize;
+            io.postUpscaleResolution = displaySize;
+            io.cameraInstanceID = EntityId.ToULong(cameraData.camera.GetEntityId());
+            io.nearClipPlane = cameraData.camera.nearClipPlane;
+            io.farClipPlane = cameraData.camera.farClipPlane;
+            io.fieldOfViewDegrees = cameraData.camera.fieldOfView;
+            io.invertedDepth = SystemInfo.usesReversedZBuffer;
+            io.flippedY = SystemInfo.graphicsUVStartsAtTop;
+            io.hdrInput = Experimental.Rendering.GraphicsFormatUtility.IsHDRFormat(colorDesc.format);
+            io.numActiveViews = 1;
+            io.projectionMatrices = motionData.projectionStereo;
+            io.previousProjectionMatrices = motionData.previousProjectionStereo;
+            io.viewMatrices = motionData.viewStereo;
+            io.previousViewMatrices = motionData.previousViewStereo;
+            io.resetHistory = cameraData.resetHistory;
+            io.frameIndex = TemporalAA.CalculateTaaFrameIndex(ref cameraData.taaSettings);
+            io.subpixelJitter = cameraData.subpixelJitter;
+            io.options = UniversalRenderPipeline.upscaling.GetGlobalOptions(upscaler);
+            io.context = UniversalRenderPipeline.upscaling.AcquireContext(io.cameraInstanceID, upscaler, io.options, displaySize);
+
+            upscaler.RecordRenderGraph(renderGraph, frameData);
+            if (io.cameraColor != color)
+                renderGraph.AddBlitPass(io.cameraColor, color, Vector2.one, Vector2.zero, passName: "Copy Upscaler Output");
+            return true;
+        }
+
         public static DrawingSettings CreateDrawingSettings(ShaderTagId shaderTagId, ContextContainer frameData, SortingCriteria sortingCriteria)
         {
             UniversalRenderingData universalRenderingData = frameData.Get<UniversalRenderingData>();

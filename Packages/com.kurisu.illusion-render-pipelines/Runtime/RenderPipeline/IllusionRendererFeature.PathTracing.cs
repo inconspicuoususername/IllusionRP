@@ -19,6 +19,10 @@ namespace Illusion.Rendering
 
         private RayTracedGlobalIlluminationPass _rayTracedGlobalIlluminationPass;
 
+        private RayReconstructionGuidesPass _rayReconstructionGuidesPass;
+
+        private RayReconstructionPass _rayReconstructionPass;
+
         private VolumeStack _pathTracingVolumeStack;
 
         private readonly Dictionary<Camera, int> _pathTracedCameras = new();
@@ -56,6 +60,10 @@ namespace Illusion.Rendering
                 return;
             _rayTracingScene = new PathTracingSharedScene(resources);
             RenderPipelineManager.beginContextRendering += ReleaseUnusedRayTracingResources;
+            if (resources.rayReconstructionGuidesShader && resources.rayReconstructionGuidesCS)
+                _rayReconstructionGuidesPass = new RayReconstructionGuidesPass(_rendererData, resources.rayReconstructionGuidesShader,
+                    resources.rayReconstructionGuidesCS);
+            _rayReconstructionPass = new RayReconstructionPass();
             if (rayTracedGlobalIllumination && RayTracedGlobalIlluminationPass.HasResources(resources))
                 _rayTracedGlobalIlluminationPass = new RayTracedGlobalIlluminationPass(resources, _rendererData, _rayTracingScene);
             if (!pathTracing || !resources.pathTracingAccumulationCS || !resources.pathTracingOutputShader || !resources.pathTracingRealtimeCS)
@@ -83,6 +91,8 @@ namespace Illusion.Rendering
                 SafeDispose(ref _pathTracingPass);
             }
             SafeDispose(ref _rayTracedGlobalIlluminationPass);
+            _rayReconstructionGuidesPass = null;
+            _rayReconstructionPass = null;
             SafeDispose(ref _rayTracingScene);
         }
 

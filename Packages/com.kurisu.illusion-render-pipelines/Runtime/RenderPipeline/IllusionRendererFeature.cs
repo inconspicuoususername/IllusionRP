@@ -679,6 +679,12 @@ namespace Illusion.Rendering
                 renderer.EnqueuePass(_rayTracedGlobalIlluminationPass);
             }
 
+            if (_rayReconstructionGuidesPass != null && isGameCamera)
+            {
+                renderer.EnqueuePass(_rayReconstructionGuidesPass);
+                renderer.EnqueuePass(_rayReconstructionPass);
+            }
+
             renderer.EnqueuePass(enableSceneShadow ? _perObjShadowPass : _perObjShadowPreviewPass);
 
             _areaLightsPass.Setup(useAreaLights, enableSceneShadow, areaLightingParam, areaShadowFilteringQuality);

@@ -51,6 +51,11 @@ namespace Illusion.Rendering
 
         public ComputeShader rayTracedGIRadianceCacheCS;
 
+        [Header("DLSS Ray Reconstruction")]
+        public Shader rayReconstructionGuidesShader;
+
+        public ComputeShader rayReconstructionGuidesCS;
+
         [Header("Area Lights")]
         public Shader areaLightShadowClearShader;
 

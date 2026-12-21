@@ -401,13 +401,15 @@ namespace Illusion.Rendering
             var volume = VolumeManager.instance.stack.GetComponent<RayTracedGlobalIllumination>();
             int textureWidth = cameraData.cameraTargetDescriptor.width;
             int textureHeight = cameraData.cameraTargetDescriptor.height;
-            bool halfResolution = volume.halfResolution.value;
+            bool offscreenCapture = _rendererData.IsOffscreenCapture;
+            // Ray Reconstruction denoises the GI together with the rest of the frame, from every pixel's own noisy sample.
+            bool rayReconstruction = !offscreenCapture && RayReconstructionUpscaler.IsActive(frameData);
+            bool halfResolution = !rayReconstruction && volume.halfResolution.value;
             bool specular = volume.specular.value;
             int scale = halfResolution ? 2 : 1;
             int width = (textureWidth + scale - 1) / scale;
             int height = (textureHeight + scale - 1) / scale;
-            bool offscreenCapture = _rendererData.IsOffscreenCapture;
-            var denoiserType = volume.denoiser.value;
+            var denoiserType = rayReconstruction ? RayTracedGIDenoiser.None : volume.denoiser.value;
             bool denoise = denoiserType != RayTracedGIDenoiser.None;
             bool checkerboard = !offscreenCapture && denoise && volume.checkerboard.value;
             int dispatchWidth = checkerboard ? (width + 1) / 2 : width;
@@ -616,6 +618,8 @@ namespace Illusion.Rendering
 
             var compositeInput = diffuseLighting;
             var compositeSpecularInput = renderGraph.ImportTexture(context.SpecularLighting);
+            if (rayReconstruction && specular)
+                frameData.GetOrCreate<RayReconstructionGuides>().SpecularHit = compositeSpecularInput;
             if (denoise)
             {
                 float denoisingRange = camera.farClipPlane;
