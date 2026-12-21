@@ -144,12 +144,6 @@ namespace Illusion.Rendering
         [Tooltip("Temporal resampling reads each pixel's history from a pixel shuffled within a 4x4 block, with a shuffle that changes every frame, so neighboring pixels stop carrying the same samples. NVIDIA recommends it when DLSS Ray Reconstruction denoises the result.")]
         public BoolParameter permutationSampling = new(false);
 
-        [Tooltip("After temporal resampling, drop reservoirs far stronger than the average of their 8x8 block, so one rare bright sample does not spread into a blotch.")]
-        public BoolParameter boilingFilter = new(false);
-
-        [Tooltip("A reservoir is dropped above 10 / strength - 9 times its block's average: 41 times at 0.2, the average itself at 1.")]
-        public ClampedFloatParameter boilingFilterStrength = new(0.2f, 0.01f, 1.0f);
-
         [Tooltip("Bias correction of spatial resampling.")]
         public RayTracedGIBiasCorrectionParameter spatialBiasCorrection = new(RayTracedGIBiasCorrection.RayTraced);
 

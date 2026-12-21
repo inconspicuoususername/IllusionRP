@@ -65,7 +65,6 @@ namespace Illusion.Rendering
         private readonly int _compositeSpecularKernel;
 
         private readonly int _mergeReflectionKernel;
-        private readonly int _boilingFilterKernel;
         private readonly int _debugSignalKernel;
         private readonly int _blurLightChangeRowsKernel;
         private readonly int _blurLightChangeColumnsKernel;
@@ -204,12 +203,6 @@ namespace Illusion.Rendering
             internal BufferHandle CacheHashEntries;
             internal BufferHandle CacheAccumulation;
             internal BufferHandle CacheResolved;
-            internal bool BoilingFilter;
-            internal float BoilingFilterMultiplier;
-            internal ComputeShader BoilingFilterShader;
-            internal int BoilingFilterKernel;
-            internal RtxdiReservoirBufferParameters ReservoirParameters;
-            internal uint BoilingFilterBufferIndex;
             internal Vector4 CacheCameraPosition;
             internal Vector4 CacheCameraPositionPrev;
             internal uint CacheFrameIndex;
@@ -333,7 +326,6 @@ namespace Illusion.Rendering
             _prepareGuidesKernel = _compositeShader.FindKernel("PrepareGuides");
             _compositeSpecularKernel = _compositeShader.FindKernel("CompositeSpecular");
             _mergeReflectionKernel = _compositeShader.FindKernel("MergeReflection");
-            _boilingFilterKernel = _compositeShader.FindKernel("BoilingFilter");
             _debugSignalKernel = _compositeShader.FindKernel("DebugSignal");
             _blurLightChangeRowsKernel = _compositeShader.FindKernel("BlurLightChangeX");
             _blurLightChangeColumnsKernel = _compositeShader.FindKernel("BlurLightChangeY");
@@ -555,13 +547,6 @@ namespace Illusion.Rendering
                 passData.NeighborOffsets = _neighborOffsets;
                 passData.Temporal = temporal;
                 passData.Spatial = spatial;
-                passData.BoilingFilter = temporal && volume.boilingFilter.value;
-                // RTXDI's threshold: a reservoir above this multiple of its block's average is dropped.
-                passData.BoilingFilterMultiplier = 10.0f / Mathf.Clamp(volume.boilingFilterStrength.value, 1e-6f, 1.0f) - 9.0f;
-                passData.BoilingFilterShader = _compositeShader;
-                passData.BoilingFilterKernel = _boilingFilterKernel;
-                passData.ReservoirParameters = context.ReservoirParameters;
-                passData.BoilingFilterBufferIndex = constants.ReSTIRGI.BufferIndices.TemporalResamplingOutputBufferIndex;
                 passData.Constants = _constants;
                 passData.SampleConstants = _sampleConstants;
                 passData.MiniConstants = _miniConstants;
@@ -1191,11 +1176,6 @@ namespace Illusion.Rendering
             {
                 using (new ProfilingScope(cmd, Samplers.TemporalResampling))
                     DispatchInlineResampling(cmd, data, data.InlineTemporalDispatch);
-                if (data.BoilingFilter)
-                {
-                    using (new ProfilingScope(cmd, Samplers.BoilingFilter))
-                        DispatchBoilingFilter(cmd, data);
-                }
             }
             if (data.Spatial)
             {
@@ -1204,18 +1184,6 @@ namespace Illusion.Rendering
             }
             using (new ProfilingScope(cmd, Samplers.FinalShading))
                 DispatchInlineResampling(cmd, data, data.InlineFinalShadingDispatch);
-        }
-
-        private static void DispatchBoilingFilter(CommandBuffer cmd, TracePassData data)
-        {
-            var shader = data.BoilingFilterShader;
-            int kernel = data.BoilingFilterKernel;
-            cmd.SetComputeBufferParam(shader, kernel, ShaderIDs._RayTracedGIReservoirs, data.Reservoirs);
-            cmd.SetComputeIntParams(shader, ShaderIDs._RayTracedGIReservoirLayout, data.DispatchWidth, data.Height,
-                (int)data.ReservoirParameters.ReservoirBlockRowPitch, (int)data.ReservoirParameters.ReservoirArrayPitch);
-            cmd.SetComputeIntParam(shader, ShaderIDs._RayTracedGIBufferIndex, (int)data.BoilingFilterBufferIndex);
-            cmd.SetComputeFloatParam(shader, ShaderIDs._RayTracedGIBoilingFilterMultiplier, data.BoilingFilterMultiplier);
-            cmd.DispatchCompute(shader, kernel, (data.DispatchWidth + 7) / 8, (data.Height + 7) / 8, 1);
         }
 
         private static void DispatchInlineInitialSamples(CommandBuffer cmd, TracePassData data)
@@ -1358,9 +1326,14 @@ namespace Illusion.Rendering
                     indices.FinalShadingInputBufferIndex = 1;
                     break;
                 case RayTracedGIResamplingMode.TemporalAndSpatial:
-                    indices.TemporalResamplingInputBufferIndex = 1;
-                    indices.SpatialResamplingOutputBufferIndex = 1;
-                    indices.FinalShadingInputBufferIndex = 1;
+                    // The temporal output is the history and the spatial output is only shaded. Fed back as history, spatial
+                    // reuse compounded its own small bias every frame and spread samples into blobs that drifted with the reuse.
+                    indices.SecondarySurfaceReSTIRDIOutputBufferIndex = frameIndex & 1;
+                    indices.TemporalResamplingInputBufferIndex = indices.SecondarySurfaceReSTIRDIOutputBufferIndex ^ 1;
+                    indices.TemporalResamplingOutputBufferIndex = indices.SecondarySurfaceReSTIRDIOutputBufferIndex;
+                    indices.SpatialResamplingInputBufferIndex = indices.TemporalResamplingOutputBufferIndex;
+                    indices.SpatialResamplingOutputBufferIndex = 2;
+                    indices.FinalShadingInputBufferIndex = 2;
                     break;
             }
             return indices;
@@ -1425,8 +1398,7 @@ namespace Illusion.Rendering
                         // As in the RTXDI sample; the low four bits pick the shuffle.
                         UniformRandomNumber = JenkinsHash(context.FrameIndex)
                     },
-                    // The boiling filter runs as its own pass (BoilingFilter in RayTracedGIComposite.compute), so the copy
-                    // compiled into some resampling programs stays off.
+                    // RTXDI's boiling filter drops the reservoirs that carry a bright spot light's bounce, so it stays off.
                     BoilingFilterParams = default,
                     SpatialResamplingParams = new RtxdiGISpatialResamplingParameters
                     {
@@ -1548,7 +1520,6 @@ namespace Illusion.Rendering
             public static readonly ProfilingSampler FinalShading = new("Ray Traced GI Final Shading");
             public static readonly ProfilingSampler CacheUpdate = new("Ray Traced GI Cache Update");
             public static readonly ProfilingSampler CacheResolve = new("Ray Traced GI Cache Resolve");
-            public static readonly ProfilingSampler BoilingFilter = new("Ray Traced GI Boiling Filter");
         }
 
         private static class ShaderIDs
@@ -1608,10 +1579,6 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIDebugView = Shader.PropertyToID("_RayTracedGIDebugView");
             public static readonly int _RayTracedGIDebugConfidence = Shader.PropertyToID("_RayTracedGIDebugConfidence");
             public static readonly int u_GIReservoirs = Shader.PropertyToID("u_GIReservoirs");
-            public static readonly int _RayTracedGIReservoirs = Shader.PropertyToID("_RayTracedGIReservoirs");
-            public static readonly int _RayTracedGIReservoirLayout = Shader.PropertyToID("_RayTracedGIReservoirLayout");
-            public static readonly int _RayTracedGIBoilingFilterMultiplier = Shader.PropertyToID("_RayTracedGIBoilingFilterMultiplier");
-            public static readonly int _RayTracedGIBufferIndex = Shader.PropertyToID("_RayTracedGIBufferIndex");
             public static readonly int u_DiffuseLighting = Shader.PropertyToID("u_DiffuseLighting");
             public static readonly int u_LightChange = Shader.PropertyToID("u_LightChange");
             public static readonly int u_SpecularLightChange = Shader.PropertyToID("u_SpecularLightChange");

@@ -51,7 +51,7 @@ RTXDI_GIReservoir RTXDI_GISpatialResampling(
 
     // We loop through neighbors twice if bias correction is enabled.  Cache the validity / edge-stopping function
     // results for the 2nd time through.
-    uint cachedResult = 0;
+    uint validNeighbors = 0;
 
     // Since we're using our bias correction scheme, we need to remember which light selection we made
     int selected = -1;
@@ -93,6 +93,10 @@ RTXDI_GIReservoir RTXDI_GISpatialResampling(
             continue;
         }
 
+        // @IllusionRP: whether this neighbor's own sample is rejected below says nothing about whether it could have
+        // produced the selected one, so bias correction still counts it.
+        validNeighbors |= (1u << uint(i));
+
         // Calculate Jacobian determinant to adjust weight.
         // float jacobian = RTXDI_CalculateJacobian(RAB_GetSurfaceWorldPos(surface), RAB_GetSurfaceWorldPos(neighborSurface), neighborReservoir);
 		float jacobian = RTXDI_CalculateJacobian(RAB_GetSurfaceWorldPos(surface), RAB_GetSurfaceWorldPos(neighborSurface), neighborReservoir.position, neighborReservoir.normal);
@@ -109,7 +113,6 @@ RTXDI_GIReservoir RTXDI_GISpatialResampling(
         }
 
         // Valid neighbor surface and its GI reservoir. Combine the reservor.
-        cachedResult |= (1u << uint(i));
 
         // Combine
         bool isUpdated = RTXDI_CombineGIReservoirs(curReservoir, neighborReservoir, RTXDI_GetNextRandom(rng), targetPdf * jacobian);
@@ -133,8 +136,10 @@ RTXDI_GIReservoir RTXDI_GISpatialResampling(
         // We need to walk our neighbors again
         for (int i = 0; i < numSamples; ++i)
         {
-            // If we skipped this neighbor above, do so again.
-            if ((cachedResult & (1u << uint(i))) == 0) continue;
+            // @IllusionRP: skip only the neighbors whose surface or reservoir ruled them out, not the ones whose own
+            // sample was rejected: leaving those out of the denominator made the result too bright, in blotches that grew
+            // with the sampling radius and the reservoirs' history.
+            if ((validNeighbors & (1u << uint(i))) == 0) continue;
 
             // Get the screen-space location of our neighbor
             int2 idx = int2(pixelPosition) + RTXDI_CalculateSpatialResamplingOffset(neighborSampleStartIdx + i, sparams.samplingRadius, params.neighborOffsetMask);
@@ -151,6 +156,16 @@ RTXDI_GIReservoir RTXDI_GISpatialResampling(
 
             // Get the PDF of the sample RIS selected in the first loop, above, *at this neighbor*
             float ps = RAB_GetGISampleTargetPdfForSurface(curReservoir.position, curReservoir.radiance, neighborSurface);
+
+            // @IllusionRP: the neighbor could only have contributed the selected sample if the first loop would have accepted
+            // it from there. Its target density is in the neighbor's solid angle, so the Jacobian brings it into this pixel's,
+            // as the first loop does for the samples themselves; without that, distant neighbors skewed the normalization.
+            if (ps > 0)
+            {
+                float selectedJacobian = RTXDI_CalculateJacobian(RAB_GetSurfaceWorldPos(surface), RAB_GetSurfaceWorldPos(neighborSurface),
+                    curReservoir.position, curReservoir.normal);
+                ps = RAB_ValidateGISampleWithJacobian(selectedJacobian) ? ps / selectedJacobian : 0;
+            }
 
             // This should be done to correct bias.
 #if RTXDI_GI_ALLOWED_BIAS_CORRECTION >= RTXDI_BIAS_CORRECTION_RAY_TRACED

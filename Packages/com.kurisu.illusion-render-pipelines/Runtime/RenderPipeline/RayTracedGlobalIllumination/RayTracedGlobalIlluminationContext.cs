@@ -13,7 +13,8 @@ namespace Illusion.Rendering
     {
         private const int ReservoirBlockSize = 16;
 
-        private const int ReservoirArrayCount = 2;
+        // Two that alternate as the temporal history, and the spatial output.
+        private const int ReservoirArrayCount = 3;
 
         private const int ReservoirStride = 32;
 
