@@ -355,6 +355,45 @@ void RAB_RelightGISample(float3 position, float3 normal, inout float3 radiance)
     radiance *= min(after / max(before, 1e-3 * beforeLuminance), 8.0);
 }
 
+// Whether anything lies along a ray, by path tracing coverage.
+bool RayTracedGIRayBlocked(float3 origin, float3 direction, float distance, uint seed)
+{
+    RayDesc ray;
+    ray.Origin = origin;
+    ray.Direction = direction;
+    ray.TMin = 0.0;
+    ray.TMax = distance;
+    IllusionPathPayload payload = PathTracingCreatePayload(PT_RAY_VISIBILITY, seed, 0.0, 0.0);
+    payload.hitT = 0.0;
+    payload.diffuseOpacity = PathTracingPackHalf4(float4(1.0, 1.0, 1.0, 0.0));
+    payload.parameters.x = 0xFFFFFFFFu;
+    TraceRay(SceneBVH, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_CLOSEST_HIT_SHADER | PathTracingShadowRayFlags(payload.parameters.x), PT_INSTANCE_SCENE, 0, 1, 0, ray, payload);
+    return !(payload.hitT < 0.0 && any(PathTracingUnpackHalf4(payload.diffuseOpacity).rgb > 0.0));
+}
+
+// Whether a reused sample still holds in the current scene: its surface is still where it was, and nothing came between
+// it and the receiver. A sample that fails is dropped, and the denoiser is told that all of its light changed.
+bool RAB_ValidateGISample(RAB_Surface surface, float3 position, float3 normal, float3 radiance)
+{
+    const float3 origin = RayTracedGIRayOrigin(surface.worldPos, surface.geoNormal, surface.viewDepth, g_Const.view);
+    const float3 toSample = position - origin;
+    const float distance = length(toSample);
+    const float tolerance = 20.0 * g_Const.view.rayBias + 2e-3 * distance;
+    if (distance <= 2.0 * tolerance)
+        return true;
+    const uint seed = asuint(position.x) ^ (asuint(position.y) * 0x9E3779B9u) ^ (asuint(surface.worldPos.z) * 0x85EBCA6Bu);
+    const bool environment = distance > 0.5 * g_Const.view.environmentDistance;
+    bool valid = !RayTracedGIRayBlocked(origin, toSample / distance, environment ? distance : distance - tolerance, seed);
+    if (valid && !environment)
+        valid = RayTracedGIRayBlocked(position + normal * tolerance, -normal, 2.0 * tolerance, seed + 1u);
+    if (!valid)
+    {
+        const float lost = calcLuminance(radiance) * RTXDI_GI_PI;
+        s_RayTracedGILightChange = max(s_RayTracedGILightChange, float2(lost, lost));
+    }
+    return valid;
+}
+
 // Screen motion from the motion vectors when the camera has them, otherwise from the previous camera; the depth change
 // always assumes a static surface.
 float3 RayTracedGIScreenSpaceMotion(int2 pixelPosition, RAB_Surface surface)

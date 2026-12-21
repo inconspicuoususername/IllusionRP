@@ -157,6 +157,10 @@ RTXDI_GIReservoir RTXDI_GITemporalResampling(
 
         // @IllusionRP: the application brings the sample's radiance up to date with its lights.
         RAB_RelightGISample(temporalReservoir.position, temporalReservoir.normal, temporalReservoir.radiance);
+
+        // @IllusionRP: a sample whose surface moved away, or that something now hides, is not reused.
+        if (!RAB_ValidateGISample(surface, temporalReservoir.position, temporalReservoir.normal, temporalReservoir.radiance))
+            foundTemporalReservoir = false;
         
         // Clamp history length
         temporalReservoir.M = min(temporalReservoir.M, tparams.maxHistoryLength);
