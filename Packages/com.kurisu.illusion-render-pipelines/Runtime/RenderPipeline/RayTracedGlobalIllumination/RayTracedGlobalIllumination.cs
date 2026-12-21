@@ -110,6 +110,9 @@ namespace Illusion.Rendering
         [Tooltip("Also produce indirect specular, which fills what screen space reflections miss before reflection probes do.")]
         public BoolParameter specular = new(true, BoolParameter.DisplayType.EnumPopup);
 
+        [Tooltip("Surfaces below this perceptual roughness trace one ray from their specular lobe every frame instead of resampling it, which keeps glossy reflections from turning into blotches. Rougher surfaces resample specular together with diffuse. 0 resamples all specular.")]
+        public ClampedFloatParameter specularTraceRoughness = new(0.6f, 0.0f, 1.0f);
+
         [Tooltip("How samples are reused across frames and neighboring pixels.")]
         public RayTracedGIResamplingModeParameter resamplingMode = new(RayTracedGIResamplingMode.TemporalAndSpatial);
 

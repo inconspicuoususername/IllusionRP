@@ -58,6 +58,34 @@ float GGXVisibleNormalPdf(float roughness, float3 N, float3 V, float3 L)
     return G1_Smith(roughness, NoV) * D / (4.0 * NoV);
 }
 
+// Samples the receiver's specular lobe alone, with a white reflectance. The weight is the lobe times the cosine over the
+// density, G2 / G1 for visible normal sampling.
+float3 SampleSpecularLobe(inout RTXDI_RandomSamplerState rng, RayTracedGIReceiver receiver, out float weight)
+{
+    float2 u = float2(RTXDI_GetNextRandom(rng), RTXDI_GetNextRandom(rng));
+    float3 N = receiver.normalWS;
+    float3 V = receiver.viewDirWS;
+    float roughness = max(receiver.perceptualRoughness, kMinRoughness);
+    float NoV = saturate(dot(N, V));
+    float sign = N.z >= 0.0 ? 1.0 : -1.0;
+    float a = -1.0 / (sign + N.z);
+    float b = N.x * N.y * a;
+    float3 T = float3(1.0 + sign * N.x * N.x * a, sign * b, -sign * N.x);
+    float3 B = float3(b, sign + N.y * N.y * a, -N.y);
+    float3 He = SampleGGX_VNDF(float3(dot(V, T), dot(V, B), NoV), roughness, u);
+    float3 direction = reflect(-V, normalize(He.x * T + He.y * B + He.z * N));
+    float NoL = dot(N, direction);
+    weight = 0.0;
+    if (NoL > 0.0 && NoV > 0.0)
+    {
+        float alpha = roughness * roughness;
+        float alpha2 = alpha * alpha;
+        float G2 = 2.0 * NoL * NoV / (NoV * sqrt(alpha2 + (1.0 - alpha2) * NoL * NoL) + NoL * sqrt(alpha2 + (1.0 - alpha2) * NoV * NoV));
+        weight = G2 / G1_Smith(roughness, NoV);
+    }
+    return direction;
+}
+
 // The density SampleReceiverLobes gives a direction.
 float ReceiverLobesPdf(RayTracedGIReceiver receiver, bool specular, float3 direction)
 {

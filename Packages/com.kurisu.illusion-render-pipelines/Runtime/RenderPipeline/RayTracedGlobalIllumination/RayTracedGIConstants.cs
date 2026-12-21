@@ -142,7 +142,7 @@ namespace Illusion.Rendering
         public uint Specular;
         public float RadianceClamp;
         public uint RelightCount;
-        public uint Pad3;
+        public float SpecularTraceRoughness;
         public Vector4 FootprintLightPositionRange;
         public Vector4 FootprintLightAxisCos;
 

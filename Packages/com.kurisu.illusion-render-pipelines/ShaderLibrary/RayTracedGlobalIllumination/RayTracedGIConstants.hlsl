@@ -44,7 +44,8 @@ struct RayTracedGIConstants
     float radianceClamp;
     // The lights in t_RayTracedGILights that stored samples are relit by, zero to leave them as they are.
     uint relightCount;
-    uint pad3;
+    // Receivers below this perceptual roughness trace their specular lobe every frame instead of resampling it.
+    float specularTraceRoughness;
     // The spot light whose lit footprint initial sampling aims at. xyz: position, w: range.
     float4 footprintLightPositionRange;
     // xyz: axis, w: cosine of the half cone angle, above 1 without such a light.
@@ -52,5 +53,10 @@ struct RayTracedGIConstants
 };
 
 StructuredBuffer<RayTracedGIConstants> t_RayTracedGIConstants;
+
+bool RayTracedGITracesSpecular(float perceptualRoughness)
+{
+    return t_RayTracedGIConstants[0].specular != 0 && perceptualRoughness < t_RayTracedGIConstants[0].specularTraceRoughness;
+}
 
 #endif

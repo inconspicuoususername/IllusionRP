@@ -124,7 +124,17 @@ void RayGen()
         specular = RayTracedGIDemodulateSpecular(primarySurface, specular);  // @IllusionRP: demodulated by the lobe's FGD
     }
 
+    // @IllusionRP: a glossy receiver's reservoirs hold only diffuse, and its specular is the ray traced from its lobe.
+    float specularHitDistance = hitDistance;
+    if (RAB_IsSurfaceValid(primarySurface) && RayTracedGITracesSpecular(primarySurface.material.roughness))
+    {
+        const SecondaryGBufferData record = u_SecondaryGBuffer[RTXDI_ReservoirPositionToPointer(g_Const.restirGI.reservoirBufferParams, reservoirPosition, 0)];
+        const float4 traced = Unpack_R16G16B16A16_FLOAT(uint2(record.diffuseAlbedo, record.specularAndRoughness));
+        specular = RayTracedGIDemodulateSpecular(primarySurface, traced.rgb);
+        specularHitDistance = traced.a;
+    }
+
     // @IllusionRP: indirect lighting is the only signal, so this is the first pass, and the sample distance is its hit distance.
     StoreShadingOutput(GlobalIndex, pixelPosition,
-        primarySurface.viewDepth, primarySurface.material.roughness, diffuse, specular, hitDistance, true, true);
+        primarySurface.viewDepth, primarySurface.material.roughness, diffuse, specular, hitDistance, specularHitDistance, true, true, true);
 }

@@ -109,7 +109,9 @@ float3 SecondaryRadiance(PathState path, PathTracer::WorkingContext workingConte
 #define RAY_TRACED_GI_SAMPLE_BELOW_SURFACE 1u
 #define RAY_TRACED_GI_SAMPLE_TRACED 2u
 
-void StoreInitialSample(uint2 reservoirPosition, uint kind, SecondarySample secondary, float pdf)
+// The traced specular sample, if any, goes into the record's unused material fields: radiance times the lobe weight, and the
+// hit distance.
+void StoreInitialSample(uint2 reservoirPosition, uint kind, SecondarySample secondary, float pdf, float4 tracedSpecular)
 {
     const RTXDI_GIParameters restirGI = g_GIConst.restirGI;
     SecondaryGBufferData record = (SecondaryGBufferData)0;
@@ -131,8 +133,17 @@ void StoreInitialSample(uint2 reservoirPosition, uint kind, SecondarySample seco
         // averages over every sample the lobes generate.
         reservoir = RTXDI_MakeGIReservoir(secondary.position, secondary.normal, 0.0, 0.0);
     }
+    const uint2 packedSpecular = Pack_R16G16B16A16_FLOAT(min(tracedSpecular, 65000.0));
+    record.diffuseAlbedo = packedSpecular.x;
+    record.specularAndRoughness = packedSpecular.y;
     u_SecondaryGBuffer[RTXDI_ReservoirPositionToPointer(restirGI.reservoirBufferParams, reservoirPosition, 0)] = record;
     RTXDI_StoreGIReservoir(reservoir, restirGI.reservoirBufferParams, reservoirPosition, restirGI.bufferIndices.secondarySurfaceReSTIRDIOutputBufferIndex);
+}
+
+// Whether the reservoirs sample the specular lobe, rather than a separate ray.
+bool ResampledSpecular(RayTracedGIReceiver receiver)
+{
+    return g_GIConst.specular != 0 && !RayTracedGITracesSpecular(receiver.perceptualRoughness);
 }
 
 bool SampleInitialRay(uint2 pixel, out RayTracedGIReceiver receiver, out float3 direction, out float pdf, out float lobeRoughness)
@@ -144,7 +155,7 @@ bool SampleInitialRay(uint2 pixel, out RayTracedGIReceiver receiver, out float3 
     if (!receiver.valid)
         return false;
     RTXDI_RandomSamplerState rng = RTXDI_InitRandomSampler(pixel, g_GIConst.runtimeParams.frameIndex, RTXDI_GI_GENERATE_INITIAL_SAMPLES_RANDOM_SEED);
-    direction = SampleReceiverLobes(rng, receiver, g_GIConst.specular != 0, pdf, lobeRoughness);
+    direction = SampleReceiverLobes(rng, receiver, ResampledSpecular(receiver), pdf, lobeRoughness);
     return true;
 }
 
@@ -340,6 +351,7 @@ SecondarySample TraceSecondarySample(uint2 pixel, RayTracedGIReceiver receiver, 
 #endif
 
 #define RAY_TRACED_GI_FOOTPRINT_RANDOM_SEED 31
+#define RAY_TRACED_GI_SPECULAR_RANDOM_SEED 37
 
 bool FootprintLightEnabled()
 {
@@ -411,7 +423,7 @@ void GenerateInitialSample(uint2 reservoirPosition)
     float lobeRoughness;
     if (!SampleInitialRay(pixel, receiver, lobeDirection, lobePdf, lobeRoughness))
     {
-        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_NONE, (SecondarySample)0, 0.0);
+        StoreInitialSample(reservoirPosition, RAY_TRACED_GI_SAMPLE_NONE, (SecondarySample)0, 0.0, 0.0);
         return;
     }
 
@@ -461,7 +473,7 @@ void GenerateInitialSample(uint2 reservoirPosition)
             // The candidate only counts when the receiver sees the point the light reached.
             if (secondary.environment || abs(distance(secondary.position, origin) - footprintDistance) > FootprintDistanceTolerance(footprintDistance))
                 continue;
-            pdf = ReceiverLobesPdf(receiver, g_GIConst.specular != 0, direction) + FootprintPdf(origin, secondary, false);
+            pdf = ReceiverLobesPdf(receiver, ResampledSpecular(receiver), direction) + FootprintPdf(origin, secondary, false);
         }
         else if (footprint)
         {
@@ -482,7 +494,21 @@ void GenerateInitialSample(uint2 reservoirPosition)
     // The density of the chosen candidate among both, which the lobe density is on its own.
     if (footprint && chosenTarget > 0.0)
         chosenPdf = chosenTarget / weightSum;
-    StoreInitialSample(reservoirPosition, chosenKind, chosen, chosenPdf);
+
+    // A glossy lobe is too narrow for neighbors' and earlier frames' samples to fit it, so it is traced on its own.
+    float4 tracedSpecular = 0.0;
+    if (RayTracedGITracesSpecular(receiver.perceptualRoughness))
+    {
+        RTXDI_RandomSamplerState specularRng = RTXDI_InitRandomSampler(pixel, g_GIConst.runtimeParams.frameIndex, RAY_TRACED_GI_SPECULAR_RANDOM_SEED);
+        float weight;
+        const float3 direction = SampleSpecularLobe(specularRng, receiver, weight);
+        if (weight > 0.0)
+        {
+            const SecondarySample secondary = TraceSecondarySample(pixel, receiver, direction, max(receiver.perceptualRoughness, kMinRoughness));
+            tracedSpecular = float4(secondary.radiance * weight, distance(secondary.position, origin));
+        }
+    }
+    StoreInitialSample(reservoirPosition, chosenKind, chosen, chosenPdf, tracedSpecular);
 }
 
 #if USE_RAY_QUERY

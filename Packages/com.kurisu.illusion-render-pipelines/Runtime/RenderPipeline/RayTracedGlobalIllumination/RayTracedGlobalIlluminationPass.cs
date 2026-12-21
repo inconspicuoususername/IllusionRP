@@ -479,6 +479,7 @@ namespace Illusion.Rendering
             bool screenMotion = !offscreenCapture && resourceData.motionVectorColor.IsValid();
             constants.MotionVectors = screenMotion ? 1u : 0u;
             constants.Specular = specular ? 1u : 0u;
+            constants.SpecularTraceRoughness = volume.specularTraceRoughness.value;
             constants.RadianceClamp = volume.radianceClamp.value;
             var spot = !offscreenCapture && volume.spotFootprintSampling.value ? lights.BrightestSpot : null;
             constants.RelightCount = relight ? (uint)lights.TrackedLights.Count : 0u;

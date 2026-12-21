@@ -136,7 +136,8 @@ RAB_Surface RAB_GetGBufferSurface(int2 pixelPosition, bool previousFrame)
     surface.viewDepth = receiver.viewDepth;
     surface.diffuseProbability = 1.0;
     surface.material.diffuseAlbedo = 1.0;
-    surface.material.specularF0 = g_Const.specular != 0 ? 1.0 : 0.0;
+    // A traced specular lobe leaves the reservoirs only the diffuse lobe.
+    surface.material.specularF0 = g_Const.specular != 0 && !RayTracedGITracesSpecular(receiver.perceptualRoughness) ? 1.0 : 0.0;
     surface.material.roughness = max(receiver.perceptualRoughness, kMinRoughness);
     return surface;
 }
