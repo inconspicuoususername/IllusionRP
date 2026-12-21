@@ -32,6 +32,10 @@ namespace Illusion.Rendering
         /// The share of that history each pixel keeps, for a denoiser with <see cref="IRayTracedGIDenoiser.UsesConfidence"/>.
         /// </summary>
         public RTHandle Confidence;
+        /// <summary>
+        /// Where NRD draws its validation layer, or null.
+        /// </summary>
+        public RTHandle Validation;
     }
 
     internal interface IRayTracedGIDenoiser : IDisposable

@@ -65,6 +65,7 @@ namespace Illusion.Rendering
         private readonly int _compositeSpecularKernel;
 
         private readonly int _mergeReflectionKernel;
+        private readonly int _boilingFilterKernel;
 
         private readonly GraphicsBuffer _neighborOffsets;
 
@@ -198,6 +199,12 @@ namespace Illusion.Rendering
             internal BufferHandle CacheHashEntries;
             internal BufferHandle CacheAccumulation;
             internal BufferHandle CacheResolved;
+            internal bool BoilingFilter;
+            internal float BoilingFilterMultiplier;
+            internal ComputeShader BoilingFilterShader;
+            internal int BoilingFilterKernel;
+            internal RtxdiReservoirBufferParameters ReservoirParameters;
+            internal uint BoilingFilterBufferIndex;
             internal Vector4 CacheCameraPosition;
             internal Vector4 CacheCameraPositionPrev;
             internal uint CacheFrameIndex;
@@ -298,6 +305,7 @@ namespace Illusion.Rendering
             _prepareGuidesKernel = _compositeShader.FindKernel("PrepareGuides");
             _compositeSpecularKernel = _compositeShader.FindKernel("CompositeSpecular");
             _mergeReflectionKernel = _compositeShader.FindKernel("MergeReflection");
+            _boilingFilterKernel = _compositeShader.FindKernel("BoilingFilter");
             _denoiser = RayTracedGIDenoiserLoader.Create();
             _upsampleShader = resources.bilateralUpsampleCS;
             _upsampleKernel = _upsampleShader.FindKernel("BilateralUpSampleColor");
@@ -515,6 +523,13 @@ namespace Illusion.Rendering
                 passData.NeighborOffsets = _neighborOffsets;
                 passData.Temporal = temporal;
                 passData.Spatial = spatial;
+                passData.BoilingFilter = temporal && volume.boilingFilter.value;
+                // RTXDI's threshold: a reservoir above this multiple of its block's average is dropped.
+                passData.BoilingFilterMultiplier = 10.0f / Mathf.Clamp(volume.boilingFilterStrength.value, 1e-6f, 1.0f) - 9.0f;
+                passData.BoilingFilterShader = _compositeShader;
+                passData.BoilingFilterKernel = _boilingFilterKernel;
+                passData.ReservoirParameters = context.ReservoirParameters;
+                passData.BoilingFilterBufferIndex = constants.ReSTIRGI.BufferIndices.TemporalResamplingOutputBufferIndex;
                 passData.Constants = _constants;
                 passData.SampleConstants = _sampleConstants;
                 passData.MiniConstants = _miniConstants;
@@ -611,7 +626,7 @@ namespace Illusion.Rendering
 
 #if DEVELOPMENT_BUILD || UNITY_EDITOR
             var debugView = IllusionRuntimeRenderingConfig.Get().RayTracedGlobalIlluminationDebugView;
-            if (radianceCache && debugView != RayTracedGIDebugView.None)
+            if (radianceCache && debugView is not (RayTracedGIDebugView.None or RayTracedGIDebugView.DenoiserValidation))
                 _rendererData.RayTracedGIDebugTexture = RecordCacheDebug(renderGraph, context, constants.View, resourceData.cameraNormalsTexture,
                     debugView, textureWidth, textureHeight);
 #endif
@@ -707,8 +722,13 @@ namespace Illusion.Rendering
                     Checkerboard = checkerboard,
                     FrameIndex = frameIndex,
                     MaxAccumulatedFrames = denoiserFrames,
-                    Confidence = context.Confidence
+                    Confidence = context.Confidence,
+                    Validation = context.EnsureValidation(ShowsDenoiserValidation())
                 }, offscreenCapture || !historyValid);
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+                if (context.Validation != null)
+                    _rendererData.RayTracedGIDebugTexture = renderGraph.ImportTexture(context.Validation);
+#endif
                 compositeInput = renderGraph.ImportTexture(context.DenoisedDiffuse);
                 if (specular)
                     compositeSpecularInput = renderGraph.ImportTexture(context.DenoisedSpecular);
@@ -884,6 +904,27 @@ namespace Illusion.Rendering
         }
 #endif
 
+        // Bob Jenkins' 32-bit integer hash, which the RTXDI sample feeds permutation sampling with.
+        private static uint JenkinsHash(uint a)
+        {
+            a = (a + 0x7ed55d16u) + (a << 12);
+            a = (a ^ 0xc761c23cu) ^ (a >> 19);
+            a = (a + 0x165667b1u) + (a << 5);
+            a = (a + 0xd3a2646cu) ^ (a << 9);
+            a = (a + 0xfd7046c5u) + (a << 3);
+            a = (a ^ 0xb55a4f09u) ^ (a >> 16);
+            return a;
+        }
+
+        private static bool ShowsDenoiserValidation()
+        {
+#if DEVELOPMENT_BUILD || UNITY_EDITOR
+            return IllusionRuntimeRenderingConfig.Get().RayTracedGlobalIlluminationDebugView == RayTracedGIDebugView.DenoiserValidation;
+#else
+            return false;
+#endif
+        }
+
         private static int HistoryFrames(float lightChange)
         {
             return lightChange > 0.0f ? Mathf.Clamp(Mathf.FloorToInt(HistoryFootprint / lightChange), 1, MaxHistoryFrames) : MaxHistoryFrames;
@@ -1031,6 +1072,11 @@ namespace Illusion.Rendering
             {
                 using (new ProfilingScope(cmd, Samplers.TemporalResampling))
                     DispatchInlineResampling(cmd, data, data.InlineTemporalDispatch);
+                if (data.BoilingFilter)
+                {
+                    using (new ProfilingScope(cmd, Samplers.BoilingFilter))
+                        DispatchBoilingFilter(cmd, data);
+                }
             }
             if (data.Spatial)
             {
@@ -1039,6 +1085,18 @@ namespace Illusion.Rendering
             }
             using (new ProfilingScope(cmd, Samplers.FinalShading))
                 DispatchInlineResampling(cmd, data, data.InlineFinalShadingDispatch);
+        }
+
+        private static void DispatchBoilingFilter(CommandBuffer cmd, TracePassData data)
+        {
+            var shader = data.BoilingFilterShader;
+            int kernel = data.BoilingFilterKernel;
+            cmd.SetComputeBufferParam(shader, kernel, ShaderIDs._RayTracedGIReservoirs, data.Reservoirs);
+            cmd.SetComputeIntParams(shader, ShaderIDs._RayTracedGIReservoirLayout, data.DispatchWidth, data.Height,
+                (int)data.ReservoirParameters.ReservoirBlockRowPitch, (int)data.ReservoirParameters.ReservoirArrayPitch);
+            cmd.SetComputeIntParam(shader, ShaderIDs._RayTracedGIBufferIndex, (int)data.BoilingFilterBufferIndex);
+            cmd.SetComputeFloatParam(shader, ShaderIDs._RayTracedGIBoilingFilterMultiplier, data.BoilingFilterMultiplier);
+            cmd.DispatchCompute(shader, kernel, (data.DispatchWidth + 7) / 8, (data.Height + 7) / 8, 1);
         }
 
         private static void DispatchInlineInitialSamples(CommandBuffer cmd, TracePassData data)
@@ -1241,8 +1299,14 @@ namespace Illusion.Rendering
                         EnableFallbackSampling = 1,
                         BiasCorrectionMode = (uint)volume.temporalBiasCorrection.value,
                         // A reservoir keeps a bright sample until it ages out, also after the light that lit it has moved on.
-                        MaxReservoirAge = (uint)Mathf.Min(volume.maxReservoirAge.value, historyFrames)
+                        MaxReservoirAge = (uint)Mathf.Min(volume.maxReservoirAge.value, historyFrames),
+                        EnablePermutationSampling = volume.permutationSampling.value ? 1u : 0u,
+                        // As in the RTXDI sample; the low four bits pick the shuffle.
+                        UniformRandomNumber = JenkinsHash(context.FrameIndex)
                     },
+                    // The boiling filter runs as its own pass (BoilingFilter in RayTracedGIComposite.compute), so the copy
+                    // compiled into some resampling programs stays off.
+                    BoilingFilterParams = default,
                     SpatialResamplingParams = new RtxdiGISpatialResamplingParameters
                     {
                         DepthThreshold = 0.1f,
@@ -1363,6 +1427,7 @@ namespace Illusion.Rendering
             public static readonly ProfilingSampler FinalShading = new("Ray Traced GI Final Shading");
             public static readonly ProfilingSampler CacheUpdate = new("Ray Traced GI Cache Update");
             public static readonly ProfilingSampler CacheResolve = new("Ray Traced GI Cache Resolve");
+            public static readonly ProfilingSampler BoilingFilter = new("Ray Traced GI Boiling Filter");
         }
 
         private static class ShaderIDs
@@ -1421,6 +1486,10 @@ namespace Illusion.Rendering
             public static readonly int _RayTracedGIDebugSize = Shader.PropertyToID("_RayTracedGIDebugSize");
             public static readonly int _RayTracedGIDebugView = Shader.PropertyToID("_RayTracedGIDebugView");
             public static readonly int u_GIReservoirs = Shader.PropertyToID("u_GIReservoirs");
+            public static readonly int _RayTracedGIReservoirs = Shader.PropertyToID("_RayTracedGIReservoirs");
+            public static readonly int _RayTracedGIReservoirLayout = Shader.PropertyToID("_RayTracedGIReservoirLayout");
+            public static readonly int _RayTracedGIBoilingFilterMultiplier = Shader.PropertyToID("_RayTracedGIBoilingFilterMultiplier");
+            public static readonly int _RayTracedGIBufferIndex = Shader.PropertyToID("_RayTracedGIBufferIndex");
             public static readonly int u_DiffuseLighting = Shader.PropertyToID("u_DiffuseLighting");
             public static readonly int u_LightChange = Shader.PropertyToID("u_LightChange");
             public static readonly int t_RayTracedGILights = Shader.PropertyToID("t_RayTracedGILights");

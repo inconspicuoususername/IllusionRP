@@ -103,6 +103,11 @@ namespace Illusion.Rendering
 
         public RTHandle SpecularAccumulation { get; private set; }
 
+        /// <summary>
+        /// NRD's validation layer, while the debug view shows it.
+        /// </summary>
+        public RTHandle Validation { get; private set; }
+
         public int AccumulatedFrames { get; private set; }
 
         public GraphicsBuffer CacheHashEntries { get; private set; }
@@ -194,8 +199,22 @@ namespace Illusion.Rendering
                 DenoisedSpecular = Alloc(GraphicsFormat.R16G16B16A16_SFloat, "_RayTracedGIDenoisedSpecular");
         }
 
+        /// <summary>
+        /// Allocates the validation layer while the denoiser runs and it is shown, and releases it otherwise.
+        /// </summary>
+        public RTHandle EnsureValidation(bool enabled)
+        {
+            if (enabled && ViewZ != null)
+                return Validation ??= Alloc(GraphicsFormat.R8G8B8A8_UNorm, "_RayTracedGIDenoiserValidation");
+            RTHandles.Release(Validation);
+            Validation = null;
+            return null;
+        }
+
         private void ReleaseDenoiserTargets()
         {
+            RTHandles.Release(Validation);
+            Validation = null;
             RTHandles.Release(ViewZ);
             RTHandles.Release(NormalRoughness);
             RTHandles.Release(MotionVectors);

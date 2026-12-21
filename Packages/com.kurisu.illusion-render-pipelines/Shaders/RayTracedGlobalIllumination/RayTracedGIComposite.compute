@@ -4,6 +4,7 @@
 #pragma kernel PrepareGuides
 #pragma kernel CompositeSpecular
 #pragma kernel MergeReflection
+#pragma kernel BoilingFilter
 
 #define NRD_HEADER_ONLY
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/NRD/NRD.hlsli"
@@ -204,4 +205,72 @@ void PrepareGuides(uint3 id : SV_DispatchThreadID)
     float2 motion = _RayTracedGIMotion.Load(int3(texel, 0));
     _RayTracedGIMotionVectors[id.xy] = float4(motion, 0.0, 0.0);
     _RayTracedGIConfidence[id.xy] = _RayTracedGIConfidenceScale > 0.0 ? HistoryConfidence(id.xy, motion) : 1.0;
+}
+
+// RTXDI's boiling filter of temporal resampling, as its own pass: the resampling programs are ray generation programs
+// without thread groups. A reservoir far stronger than the average nonzero reservoir of its 8x8 block is dropped before
+// spatial resampling can spread it.
+
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/RTXDI/Include/Rtxdi/Utils/Color.hlsli"
+
+// Must match RTXDI_PackedGIReservoir.
+struct RayTracedGIPackedReservoir
+{
+    float3 position;
+    uint packedMiscAgeM;
+    uint packedRadiance;
+    float weight;
+    uint packedNormal;
+    float unused;
+};
+
+RWStructuredBuffer<RayTracedGIPackedReservoir> _RayTracedGIReservoirs;
+// xy: the reservoir grid size, z: the block row pitch, w: the array pitch.
+uint4 _RayTracedGIReservoirLayout;
+uint _RayTracedGIBufferIndex;
+float _RayTracedGIBoilingFilterMultiplier;
+
+groupshared float gs_BoilingWeight[64];
+groupshared uint gs_BoilingCount[64];
+
+// RTXDI_ReservoirPositionToPointer, with RTXDI's 16x16 reservoir blocks.
+uint ReservoirPointer(uint2 position)
+{
+    const uint blockSize = 16;
+    uint2 block = position / blockSize;
+    uint2 inBlock = position % blockSize;
+    return _RayTracedGIBufferIndex * _RayTracedGIReservoirLayout.w + block.y * _RayTracedGIReservoirLayout.z
+        + block.x * blockSize * blockSize + inBlock.y * blockSize + inBlock.x;
+}
+
+[numthreads(8, 8, 1)]
+void BoilingFilter(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex)
+{
+    // Threads outside the grid still take part in the reduction.
+    bool inside = all(id.xy < _RayTracedGIReservoirLayout.xy);
+    uint pointer = inside ? ReservoirPointer(id.xy) : 0;
+    float weight = 0.0;
+    if (inside)
+    {
+        RayTracedGIPackedReservoir reservoir = _RayTracedGIReservoirs[pointer];
+        weight = RTXDI_Luminance(RTXDI_DecodeLogLuvToRGB(reservoir.packedRadiance)) * reservoir.weight;
+    }
+    gs_BoilingWeight[index] = weight;
+    gs_BoilingCount[index] = weight > 0.0 ? 1u : 0u;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32; stride > 0; stride >>= 1)
+    {
+        if (index < stride)
+        {
+            gs_BoilingWeight[index] += gs_BoilingWeight[index + stride];
+            gs_BoilingCount[index] += gs_BoilingCount[index + stride];
+        }
+        GroupMemoryBarrierWithGroupSync();
+    }
+    uint count = gs_BoilingCount[0];
+    float average = count > 0 ? gs_BoilingWeight[0] / count : 0.0;
+    // An all-zero reservoir has M = 0, which RTXDI treats as empty.
+    if (inside && weight > average * _RayTracedGIBoilingFilterMultiplier)
+        _RayTracedGIReservoirs[pointer] = (RayTracedGIPackedReservoir)0;
 }

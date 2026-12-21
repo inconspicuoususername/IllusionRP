@@ -54,6 +54,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
             builder.UseTexture(renderGraph.ImportTexture(inputs.Diffuse));
             builder.UseTexture(renderGraph.ImportTexture(inputs.Confidence));
             builder.UseTexture(renderGraph.ImportTexture(inputs.Output), AccessFlags.WriteAll);
+            if (inputs.Validation != null)
+                builder.UseTexture(renderGraph.ImportTexture(inputs.Validation), AccessFlags.Write);
             if (inputs.Specular != null)
             {
                 builder.UseTexture(renderGraph.ImportTexture(inputs.Specular));
@@ -138,6 +140,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 }
                 common.denoisingRange = inputs.DenoisingRange;
                 common.isHistoryConfidenceAvailable = true;
+                common.enableValidation = inputs.Validation != null;
                 common.accumulationMode = !_hasPrevious || resetHistory ? AccumulationMode.CLEAR_AND_RESTART : AccumulationMode.CONTINUE;
                 // The checkerboard field of NRD follows this frame index, so it must be the one the resampling passes use.
                 common.frameIndex = inputs.FrameIndex;
@@ -173,6 +176,8 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 data.AddResource(ResourceType.IN_DIFF_RADIANCE_HITDIST, Native(ResourceType.IN_DIFF_RADIANCE_HITDIST, inputs.Diffuse));
                 data.AddResource(ResourceType.IN_DIFF_CONFIDENCE, Native(ResourceType.IN_DIFF_CONFIDENCE, inputs.Confidence));
                 data.AddResource(ResourceType.OUT_DIFF_RADIANCE_HITDIST, Native(ResourceType.OUT_DIFF_RADIANCE_HITDIST, inputs.Output));
+                if (inputs.Validation != null)
+                    data.AddResource(ResourceType.OUT_VALIDATION, Native(ResourceType.OUT_VALIDATION, inputs.Validation));
                 if (specular)
                 {
                     data.AddResource(ResourceType.IN_SPEC_RADIANCE_HITDIST, Native(ResourceType.IN_SPEC_RADIANCE_HITDIST, inputs.Specular));
