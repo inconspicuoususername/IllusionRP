@@ -35,6 +35,9 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
 
         private readonly ProfilingSampler _sampler = new("Ray Traced GI Denoise");
 
+        // Test hook for the measurement scripts: changes the RELAX settings after the defaults are filled in.
+        internal static System.Func<RelaxSettings, RelaxSettings> RelaxOverride;
+
         public bool IsAvailable => NrdDenoiser.IsAvailable;
 
         public bool UsesConfidence => true;
@@ -168,6 +171,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                     settings.diffuseMaxAccumulatedFrameNum = settings.specularMaxAccumulatedFrameNum = frames;
                     settings.diffuseMaxFastAccumulatedFrameNum = math.min(settings.diffuseMaxFastAccumulatedFrameNum, frames);
                     settings.specularMaxFastAccumulatedFrameNum = math.min(settings.specularMaxFastAccumulatedFrameNum, frames);
+                    if (RelaxOverride != null) settings = RelaxOverride(settings);
                     entry.Write(settings);
                 }
 

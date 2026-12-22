@@ -14,9 +14,11 @@ foreach (System.Collections.DictionaryEntry e in cameras)
     if ((string)e.Value.GetType().GetProperty("CameraName").GetValue(e.Value) == "View") state = e.Value;
 if (state == null) return "no camera View";
 var t = state.GetType();
-UnityEngine.Rendering.VolumeProfile profile = null;
-foreach (var v in UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Volume>()) if (v.isGlobal) { profile = v.profile; break; }
-profile.TryGet<ReSTIRGI.ReSTIRGISettings>(out var s);
+ReSTIRGI.ReSTIRGISettings s = null;
+foreach (var v in UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Volume>(UnityEngine.FindObjectsSortMode.None))
+    if (v.isGlobal && (v.HasInstantiatedProfile() ? v.profile : v.sharedProfile) is { } vp && vp.Has<ReSTIRGI.ReSTIRGISettings>())
+    { v.profile.TryGet(out s); break; }
+if (s == null) return "no global volume with ReSTIR GI settings";
 
 System.Action<string> apply = settings =>
 {

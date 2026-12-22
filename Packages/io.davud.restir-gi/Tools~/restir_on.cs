@@ -1,7 +1,10 @@
 // Turns ReSTIR GI on in the global volume's runtime profile (changes don't reach the asset). Settings come from the
 // AppDomain value "restir", e.g. "view=None,accumulate=1,bounces=1,enable=1"; unnamed ones keep their value.
 var args = (string)System.AppDomain.CurrentDomain.GetData("restir") ?? "";
-foreach (var v in UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Volume>(UnityEngine.FindObjectsSortMode.None))
+// Prefer the global volume whose profile already has the GI settings (the camera can carry a global volume of its own).
+var volumes = System.Linq.Enumerable.OrderBy(UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Volume>(UnityEngine.FindObjectsSortMode.None),
+    v => (v.HasInstantiatedProfile() ? v.profile : v.sharedProfile) is { } vp && vp.Has<ReSTIRGI.ReSTIRGISettings>() ? 0 : 1);
+foreach (var v in volumes)
 {
     if (!v.isGlobal) continue;
     var profile = v.profile;
