@@ -13,9 +13,22 @@ namespace ReSTIRGI
         HitNormal,
         HitDistance,
         HitEmission,
-        // The direct diffuse light at the visible surface as ReSTIR GI evaluates it at hits (albedo of 1), to compare with
-        // raster lighting.
-        SurfaceDirectLight
+        // The direct diffuse light leaving the visible surface as ReSTIR GI evaluates it at hits, exposed: comparable
+        // with raster lighting before tonemapping.
+        SurfaceDirectDiffuse
+    }
+
+    public enum ReSTIRGIDenoiser
+    {
+        None,
+        [UnityEngine.InspectorName("RELAX")]
+        Relax
+    }
+
+    [Serializable]
+    public sealed class ReSTIRGIDenoiserParameter : VolumeParameter<ReSTIRGIDenoiser>
+    {
+        public ReSTIRGIDenoiserParameter(ReSTIRGIDenoiser value, bool overrideState = false) : base(value, overrideState) { }
     }
 
     [Serializable]
@@ -36,6 +49,12 @@ namespace ReSTIRGI
         // Converges the GI while the view, the scene, the lights and these settings stay the same: the reference that
         // measurements compare against. Not for play.
         public BoolParameter accumulate = new(false);
+
+        // NRD. Off while accumulating: the reference is the raw estimate.
+        public ReSTIRGIDenoiserParameter denoiser = new(ReSTIRGIDenoiser.Relax);
+
+        // RELAX's firefly suppression. Rare bright samples carry real light, so it darkens the GI while they're common.
+        public BoolParameter antiFirefly = new(false);
 
         public ReSTIRGIDebugViewParameter debugView = new(ReSTIRGIDebugView.None);
     }

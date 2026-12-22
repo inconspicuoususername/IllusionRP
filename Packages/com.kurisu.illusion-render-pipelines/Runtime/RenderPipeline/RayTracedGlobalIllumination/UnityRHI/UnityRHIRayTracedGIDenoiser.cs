@@ -294,7 +294,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.UnityRHI
                 {
                     var settings = RelaxSettings._default;
                     settings.checkerboardMode = checkerboardMode;
-                    settings.enableAntiFirefly = true;
+                    settings.enableAntiFirefly = !inputs.DisableAntiFirefly;
                     uint frames = (uint)Mathf.Min(settings.diffuseMaxAccumulatedFrameNum, inputs.MaxAccumulatedFrames);
                     settings.diffuseMaxAccumulatedFrameNum = settings.specularMaxAccumulatedFrameNum = frames;
                     settings.diffuseMaxFastAccumulatedFrameNum = Math.Min(settings.diffuseMaxFastAccumulatedFrameNum, frames);

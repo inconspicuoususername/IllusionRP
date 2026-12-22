@@ -15,6 +15,7 @@ namespace ReSTIRGI
         private readonly PathTracingSharedScene _scene;
         private readonly ReSTIRGITracePass _trace;
         private readonly ReSTIRGIDebugPass _debug;
+        private readonly ReSTIRGICapturePass _capture;
         private readonly Dictionary<EntityId, ReSTIRGICamera> _cameras = new();
         private readonly List<EntityId> _expired = new();
 
@@ -23,12 +24,20 @@ namespace ReSTIRGI
 
         public ReSTIRGILights Lights { get; } = new();
 
+        // NRD, through IllusionRP's denoiser backend; null when none is registered.
+        public IRayTracedGIDenoiser Denoiser { get; } = RayTracedGIDenoiserLoader.Create();
+
+        // While on, each camera keeps copies of its debug view and of its colour after opaques (ReSTIRGICamera.Capture*),
+        // for measurement scripts.
+        public static bool Capture;
+
         public ReSTIRGILighting(IllusionRendererData rendererData, PathTracingSharedScene scene)
         {
             _rendererData = rendererData;
             _scene = scene;
             _trace = new ReSTIRGITracePass(rendererData, this);
             _debug = new ReSTIRGIDebugPass(_trace);
+            _capture = new ReSTIRGICapturePass(this);
         }
 
         public bool IsActive(Camera camera)
@@ -55,6 +64,8 @@ namespace ReSTIRGI
             var settings = VolumeManager.instance.stack.GetComponent<ReSTIRGISettings>();
             if (settings.debugView.value != ReSTIRGIDebugView.None)
                 renderer.EnqueuePass(_debug);
+            if (Capture)
+                renderer.EnqueuePass(_capture);
         }
 
         public ReSTIRGICamera GetCamera(Camera camera)
@@ -75,6 +86,7 @@ namespace ReSTIRGI
             {
                 _cameras[id].Dispose();
                 _cameras.Remove(id);
+                Denoiser?.Release(id);
             }
             _expired.Clear();
         }
@@ -83,7 +95,9 @@ namespace ReSTIRGI
         {
             _trace.Dispose();
             _debug.Dispose();
+            _capture.Dispose();
             Lights.Dispose();
+            Denoiser?.Dispose();
             foreach (var state in _cameras.Values)
                 state.Dispose();
             _cameras.Clear();

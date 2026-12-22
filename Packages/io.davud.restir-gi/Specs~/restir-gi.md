@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Living, phase 1 (sampling without reuse) |
+| Status | Living, phase 1 (sampling without reuse, RELAX) |
 | Date | 2026-12-22 |
 | Plan | `Docs/rtgi-rework.md` in KIY (phases, measurements) |
 | Related | IllusionRP specs: Ray Traced Global Illumination (external implementation), Inline Ray Tracing (declared programs), Ray Tracing Scene |
@@ -47,7 +47,17 @@ now; the plan and the numbers live in the KIY doc.
   the outer cone. Shadow rays use the shadow instance mask and pass through transmissive surfaces with their tint.
 - Hits are Lambertian: no specular lobe at the hit yet. `bounces` sets how many surfaces a path visits (1 by default);
   later bounces are cosine sampled with the albedo as throughput.
-- No reuse and no denoiser yet.
+- No reuse yet.
+
+## Denoising
+
+- NRD RELAX (diffuse) through IllusionRP's denoiser backend (`IRayTracedGIDenoiser`), per camera. Off while
+  accumulating or showing a debug view.
+- The sampling program writes the guides: view-space z (beyond the denoising range, the far plane, where there's no
+  surface), normal with roughness 1, URP's motion vectors, and the estimate packed with its first hit distance.
+- Confidence is all ones (no change signal yet). RELAX's anti-firefly is off by default (`antiFirefly`): the rare
+  bright samples carry real light, and it removed about a third of it.
+- `ReSTIRGIComposite.compute` (Resources) unpacks the result and applies exposure into `Output`.
 
 ## Outputs and reference
 
@@ -55,8 +65,8 @@ now; the plan and the numbers live in the KIY doc.
   `Accumulation` and `Output` (exposed; published as `_IndirectDiffuseTexture`).
 - With `accumulate` on, `Output` is the running mean, restarted when the view, projection, lights, bounces or scene
   transforms change. The camera records what last restarted it. This is the reference for measurements.
-- Debug views (volume): the hit's diffuse colour, shading normal, distance and emission, and the direct light at the
-  visible surface as the hits see it (albedo 1). Drawn over the final image. While one is shown, indirect diffuse is
+- Debug views (volume): the hit's diffuse colour, shading normal, distance and emission, and the direct diffuse light
+  leaving the visible surface as the hits evaluate it (its albedo from a camera ray), exposed, to compare with raster. Drawn over the final image. While one is shown, indirect diffuse is
   black. Misses show dark blue, hits on geometry without a material evaluator magenta.
 
 ## Files
@@ -68,6 +78,9 @@ now; the plan and the numbers live in the KIY doc.
 - `Runtime/ReSTIRGILights.cs`: the light list and cookie array.
 - `Runtime/ReSTIRGICamera.cs`: per-camera targets and the reference accumulation.
 - `Runtime/ReSTIRGIDebugPass.cs`: debug view blit.
+- `Runtime/ReSTIRGICapturePass.cs`: copies the camera colour after opaques while `ReSTIRGILighting.Capture` is on, with
+  the debug view, for measurements.
+- `Runtime/Resources/ReSTIRGIComposite.compute`: denoiser output to the lit shaders' input.
 - `Shaders/Common.hlsl`: constants, surface reconstruction, random numbers, sampling.
 - `Shaders/Lights.hlsl`: light evaluation and shadow rays.
 - `Shaders/Sample.hlsl`: the GI estimate.

@@ -1,0 +1,19 @@
+// Publishes the denoised GI for the lit shaders: unpacked and pre-exposed.
+#pragma kernel Composite
+
+#define NRD_HEADER_ONLY
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/NRD/NRD.hlsli"
+
+Texture2D<float4> _ReSTIRGIDenoised;
+Texture2D<float2> _ReSTIRGIExposure;
+RWTexture2D<float4> _ReSTIRGIOutput;
+uint2 _ReSTIRGISize;
+
+[numthreads(8, 8, 1)]
+void Composite(uint3 id : SV_DispatchThreadID)
+{
+    if (any(id.xy >= _ReSTIRGISize))
+        return;
+    const float3 radiance = RELAX_BackEnd_UnpackRadiance(_ReSTIRGIDenoised[id.xy]).rgb;
+    _ReSTIRGIOutput[id.xy] = float4(radiance * _ReSTIRGIExposure.Load(int3(0, 0, 0)).x, 1.0);
+}

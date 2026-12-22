@@ -8,6 +8,8 @@
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PathTracing/Inline/PathTracingInline.hlsl"
 #include "Packages/io.davud.restir-gi/Shaders/Common.hlsl"
 #include "Packages/io.davud.restir-gi/Shaders/Lights.hlsl"
+#define NRD_HEADER_ONLY
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/NRD/NRD.hlsli"
 
 // This frame's estimate, not exposed. a: distance to the first hit, 0 on a miss.
 RWTexture2D<float4> _ReSTIRGIRadiance;
@@ -15,6 +17,13 @@ RWTexture2D<float4> _ReSTIRGIAccumulation;
 // What the lit shaders read: exposed.
 RWTexture2D<float4> _ReSTIRGIOutput;
 Texture2D<float2> _ReSTIRGIExposure;
+
+// The denoiser's (NRD RELAX) inputs: view-space z, normal and roughness, motion and the packed signal.
+RWTexture2D<float> _ReSTIRGIViewZ;
+RWTexture2D<float4> _ReSTIRGINormalRoughness;
+RWTexture2D<float4> _ReSTIRGIMotionVectors;
+RWTexture2D<float4> _ReSTIRGIDenoiserInput;
+Texture2D<float2> _ReSTIRGIMotion;
 
 struct ReSTIRGIHit
 {
@@ -92,6 +101,14 @@ void ReSTIRGISample(uint2 pixel)
         estimate = ReSTIRGITracePath(ray, random, hitDistance);
     }
     _ReSTIRGIRadiance[pixel] = float4(estimate, hitDistance);
+    if (c.denoise != 0)
+    {
+        // Unity's view space looks down -z. Pixels without a surface sit beyond the denoising range.
+        _ReSTIRGIViewZ[pixel] = surface.valid ? -surface.viewDepth : -2.0 * c.cameraForwardRange.w;
+        _ReSTIRGINormalRoughness[pixel] = NRD_FrontEnd_PackNormalAndRoughness(surface.valid ? surface.normal : float3(0.0, 0.0, 1.0), 1.0, 0.0);
+        _ReSTIRGIMotionVectors[pixel] = float4(_ReSTIRGIMotion.Load(int3(pixel, 0)), 0.0, 0.0);
+        _ReSTIRGIDenoiserInput[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(estimate, hitDistance, true);
+    }
 
     float3 result = estimate;
     if (c.accumulate != 0)

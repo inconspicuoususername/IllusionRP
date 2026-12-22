@@ -16,7 +16,7 @@ Texture2D<float2> _ReSTIRGIExposure;
 #define RESTIR_GI_DEBUG_HIT_NORMAL 2
 #define RESTIR_GI_DEBUG_HIT_DISTANCE 3
 #define RESTIR_GI_DEBUG_HIT_EMISSION 4
-#define RESTIR_GI_DEBUG_SURFACE_DIRECT_LIGHT 5
+#define RESTIR_GI_DEBUG_SURFACE_DIRECT_DIFFUSE 5
 
 void ReSTIRGIHitDebug(uint2 pixel)
 {
@@ -28,10 +28,25 @@ void ReSTIRGIHitDebug(uint2 pixel)
         return;
     }
 
-    if (c.debugView == RESTIR_GI_DEBUG_SURFACE_DIRECT_LIGHT)
+    if (c.debugView == RESTIR_GI_DEBUG_SURFACE_DIRECT_DIFFUSE)
     {
+        // The surface's albedo, from a ray from the camera to it.
+        RayDesc view;
+        view.Origin = c.cameraPosition.xyz;
+        view.Direction = normalize(surface.position - c.cameraPosition.xyz);
+        view.TMin = 0.0;
+        view.TMax = surface.viewDistance * 1.01 + c.rayBias;
+        IllusionPathPayload viewPayload = PathTracingCreatePayload(PT_RAY_SCATTER, 0, 0.0, 0.0);
+        PathTracingInlineHit viewHit;
+        float3 albedo = 0.0;
+        if (PathTracingInlineTraceHit(_ReSTIRGIScene, RAY_FLAG_NONE, PT_INSTANCE_SCENE, view, viewPayload, viewHit))
+        {
+            PathTracingInlineShadeHit(_ReSTIRGIScene, viewHit, view, viewPayload);
+            if (viewPayload.hitT != PT_NO_SURFACE_T)
+                albedo = PathTracingUnpackHalf4(viewPayload.diffuseOpacity).rgb;
+        }
         const float3 irradiance = ReSTIRGIDirectIrradiance(surface.position, surface.normal, surface.normal);
-        _ReSTIRGIDebugOutput[pixel] = float4(irradiance / RESTIR_GI_PI * _ReSTIRGIExposure.Load(int3(0, 0, 0)).x, 1.0);
+        _ReSTIRGIDebugOutput[pixel] = float4(albedo / RESTIR_GI_PI * irradiance * _ReSTIRGIExposure.Load(int3(0, 0, 0)).x, 1.0);
         return;
     }
 

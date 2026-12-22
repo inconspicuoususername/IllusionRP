@@ -40,6 +40,10 @@ namespace Illusion.Rendering
         /// Where NRD draws its validation layer, or null.
         /// </summary>
         public RTHandle Validation;
+        /// <summary>
+        /// Whether RELAX suppresses fireflies. They carry energy, so it darkens a signal with rare bright samples.
+        /// </summary>
+        public bool DisableAntiFirefly;
     }
 
     internal interface IRayTracedGIDenoiser : IDisposable

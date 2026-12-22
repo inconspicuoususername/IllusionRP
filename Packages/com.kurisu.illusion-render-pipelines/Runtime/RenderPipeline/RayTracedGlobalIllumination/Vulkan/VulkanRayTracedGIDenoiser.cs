@@ -163,7 +163,7 @@ namespace Illusion.Rendering.RayTracedGlobalIllumination.Vulkan
                 {
                     var settings = RelaxSettings._default;
                     settings.checkerboardMode = checkerboardMode;
-                    settings.enableAntiFirefly = true;
+                    settings.enableAntiFirefly = !inputs.DisableAntiFirefly;
                     uint frames = (uint)Mathf.Min(settings.diffuseMaxAccumulatedFrameNum, inputs.MaxAccumulatedFrames);
                     settings.diffuseMaxAccumulatedFrameNum = settings.specularMaxAccumulatedFrameNum = frames;
                     settings.diffuseMaxFastAccumulatedFrameNum = math.min(settings.diffuseMaxFastAccumulatedFrameNum, frames);

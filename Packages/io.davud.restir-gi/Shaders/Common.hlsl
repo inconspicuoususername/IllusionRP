@@ -19,6 +19,11 @@ struct ReSTIRGIConstants
     uint accumulatedFrames;
     // Whether the output is the reference accumulation instead of this frame's estimate.
     uint accumulate;
+    // xyz: the camera's forward axis; w: the distance beyond which the denoiser ignores pixels.
+    float4 cameraForwardRange;
+    // Whether to write the denoiser's inputs.
+    uint denoise;
+    uint3 padding;
 };
 
 StructuredBuffer<ReSTIRGIConstants> _ReSTIRGIConstants;
@@ -34,6 +39,8 @@ struct ReSTIRGISurface
     float3 position;
     float3 normal;
     float viewDistance;
+    // Along the camera's forward axis.
+    float viewDepth;
     bool valid;
 };
 
@@ -51,6 +58,7 @@ ReSTIRGISurface ReSTIRGILoadSurface(uint2 pixel)
     surface.position = relative.xyz / relative.w + c.cameraPosition.xyz;
     surface.normal = normalize(normal);
     surface.viewDistance = length(relative.xyz / relative.w);
+    surface.viewDepth = dot(relative.xyz / relative.w, c.cameraForwardRange.xyz);
     surface.valid = true;
     return surface;
 }

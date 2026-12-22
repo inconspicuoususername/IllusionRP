@@ -17,8 +17,10 @@ foreach (var v in UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Vol
             case "view": s.debugView.Override((ReSTIRGI.ReSTIRGIDebugView)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIDebugView), kv[1])); break;
             case "accumulate": s.accumulate.Override(kv[1] == "1"); break;
             case "bounces": s.bounces.Override(int.Parse(kv[1])); break;
+            case "denoiser": s.denoiser.Override((ReSTIRGI.ReSTIRGIDenoiser)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIDenoiser), kv[1])); break;
+            case "antiFirefly": s.antiFirefly.Override(kv[1] == "1"); break;
         }
     }
-    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value}";
+    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value} denoiser={s.denoiser.value} antiFirefly={s.antiFirefly.value}";
 }
 return "no global volume";
