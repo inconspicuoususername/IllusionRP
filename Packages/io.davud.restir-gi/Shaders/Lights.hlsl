@@ -1,4 +1,5 @@
 // Direct light from the punctual lights (point, spot, directional) at a surface point, each with its own shadow ray.
+// Static lights are cached in reused samples; dynamic ones (ReSTIRGIDynamicLight) are evaluated live every frame.
 #ifndef RESTIR_GI_LIGHTS_INCLUDED
 #define RESTIR_GI_LIGHTS_INCLUDED
 
@@ -21,6 +22,11 @@ struct ReSTIRGILight
 };
 
 StructuredBuffer<ReSTIRGILight> _ReSTIRGILights;
+StructuredBuffer<ReSTIRGILight> _ReSTIRGIDynamicLights;
+// Last frame's dynamic lights, for resampling weights in last frame's domain.
+StructuredBuffer<ReSTIRGILight> _ReSTIRGIPreviousDynamicLights;
+// Static lights that changed this frame, as they were and as they are: history lit by them is dropped.
+StructuredBuffer<ReSTIRGILight> _ReSTIRGIChangedLights;
 Texture2DArray<float4> _ReSTIRGICookies;
 
 #define RESTIR_GI_COOKIE_SIZE 256
@@ -88,21 +94,105 @@ float3 ReSTIRGIVisibility(float3 origin, float3 direction, float lightDistance)
     return PathTracingUnpackHalf4(payload.diffuseOpacity).rgb;
 }
 
-// The shadowed irradiance of every light on a point. Rays leave from above the face the normal is on.
-float3 ReSTIRGIDirectIrradiance(float3 position, float3 normal, float3 faceNormal)
+// The shadowed irradiance of one light on a point. Rays leave from above the face the normal is on.
+float3 ReSTIRGIShadowedIrradiance(ReSTIRGILight light, float3 position, float3 normal, float3 origin)
+{
+    float3 toLight;
+    float lightDistance;
+    const float3 unshadowed = ReSTIRGILightIrradiance(light, position, normal, toLight, lightDistance);
+    return any(unshadowed > 0.0) ? unshadowed * ReSTIRGIVisibility(origin, toLight, lightDistance) : 0.0;
+}
+
+// The shadowed irradiance of the static lights on a point.
+float3 ReSTIRGIStaticIrradiance(float3 position, float3 normal, float3 faceNormal)
 {
     const uint count = _ReSTIRGIConstants[0].lightCount;
     const float3 origin = ReSTIRGIOffsetRay(position, faceNormal);
     float3 irradiance = 0.0;
     for (uint i = 0; i < count; i++)
+        irradiance += ReSTIRGIShadowedIrradiance(_ReSTIRGILights[i], position, normal, origin);
+    return irradiance;
+}
+
+// The shadowed irradiance of the dynamic lights on a point, this frame's or last frame's.
+float3 ReSTIRGIDynamicIrradiance(float3 position, float3 normal, float3 faceNormal, bool previous)
+{
+    const ReSTIRGIConstants c = _ReSTIRGIConstants[0];
+    const uint count = previous ? c.previousDynamicLightCount : c.dynamicLightCount;
+    const float3 origin = ReSTIRGIOffsetRay(position, faceNormal);
+    float3 irradiance = 0.0;
+    for (uint i = 0; i < count; i++)
+    {
+        // No ternary on structs in HLSL.
+        ReSTIRGILight light = _ReSTIRGIDynamicLights[i];
+        if (previous)
+            light = _ReSTIRGIPreviousDynamicLights[i];
+        irradiance += ReSTIRGIShadowedIrradiance(light, position, normal, origin);
+    }
+    return irradiance;
+}
+
+float3 ReSTIRGIDirectIrradiance(float3 position, float3 normal, float3 faceNormal)
+{
+    return ReSTIRGIStaticIrradiance(position, normal, faceNormal) + ReSTIRGIDynamicIrradiance(position, normal, faceNormal, false);
+}
+
+// Light tracing (LightTrace.hlsl) sends rays uniformly over a light's cone: a spot's outer cone, a point light's sphere.
+// Directional lights aren't light-traced. The cosine of the cone's half angle; above 1 means none.
+float ReSTIRGILightConeCos(ReSTIRGILight light)
+{
+    if (light.positionType.w > 1.5)
+        return 2.0;
+    return light.positionType.w > 0.5 ? rsqrt(1.0 + light.spot.z * light.spot.z) : -1.0;
+}
+
+// The density of a light-traced direction, per solid angle.
+float ReSTIRGIConePdf(float coneCos)
+{
+    return 1.0 / (2.0 * RESTIR_GI_PI * (1.0 - coneCos));
+}
+
+float3 ReSTIRGISampleCone(float3 axis, float coneCos, float2 u)
+{
+    const float cosTheta = 1.0 - u.x * (1.0 - coneCos);
+    const float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+    const float phi = 2.0 * RESTIR_GI_PI * u.y;
+    const float3 tangent = normalize(abs(axis.y) < 0.999 ? cross(axis, float3(0, 1, 0)) : cross(axis, float3(1, 0, 0)));
+    const float3 bitangent = cross(axis, tangent);
+    return normalize(tangent * (sinTheta * cos(phi)) + bitangent * (sinTheta * sin(phi)) + axis * cosTheta);
+}
+
+// The area density with which tracing a light finds a point whose face (normal) looks toward it, before visibility:
+// the direction's density times the cosine at the point over the distance squared. 0 outside the cone or range.
+float ReSTIRGILightTracedDensity(ReSTIRGILight light, float3 position, float3 faceNormal)
+{
+    const float coneCos = ReSTIRGILightConeCos(light);
+    if (coneCos > 1.0)
+        return 0.0;
+    const float3 offset = position - light.positionType.xyz;
+    const float distance2 = dot(offset, offset);
+    if (distance2 <= 1e-8 || distance2 >= light.directionRange.w * light.directionRange.w)
+        return 0.0;
+    const float3 direction = offset * rsqrt(distance2);
+    const float cosine = dot(faceNormal, -direction);
+    if (cosine <= 0.0 || (light.positionType.w > 0.5 && dot(direction, light.directionRange.xyz) < coneCos))
+        return 0.0;
+    return ReSTIRGIConePdf(coneCos) * cosine / distance2;
+}
+
+// Whether a static light that changed this frame reaches (or reached) a point, shadows aside: in range, inside the
+// cone and in front of the surface. Samples there were lit differently than now.
+bool ReSTIRGIChangedLightReaches(float3 position, float3 normal)
+{
+    const uint count = _ReSTIRGIConstants[0].changedLightCount;
+    for (uint i = 0; i < count; i++)
     {
         float3 toLight;
         float lightDistance;
-        const float3 unshadowed = ReSTIRGILightIrradiance(_ReSTIRGILights[i], position, normal, toLight, lightDistance);
-        if (any(unshadowed > 0.0))
-            irradiance += unshadowed * ReSTIRGIVisibility(origin, toLight, lightDistance);
+        if (any(ReSTIRGILightIrradiance(_ReSTIRGIChangedLights[i], position, normal, toLight, lightDistance) > 0.0))
+            return true;
     }
-    return irradiance;
+    return false;
 }
 
 #endif

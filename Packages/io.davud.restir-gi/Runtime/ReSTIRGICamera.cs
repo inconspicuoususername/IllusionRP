@@ -17,21 +17,28 @@ namespace ReSTIRGI
         // What the lit shaders read, exposed.
         public RTHandle Output { get; private set; }
 
-        // Reservoirs (two textures each, see Shaders/Reservoir.hlsl) and the pixels' surfaces. Temporal reservoirs and
+        // Reservoirs (three textures each, see Shaders/Reservoir.hlsl) and the pixels' surfaces. Temporal reservoirs and
         // surfaces have two copies, this frame's and last frame's, swapped every frame.
         public RTHandle InitialA { get; private set; }
         public RTHandle InitialB { get; private set; }
+        public RTHandle InitialC { get; private set; }
         private readonly RTHandle[] _temporalA = new RTHandle[2];
         private readonly RTHandle[] _temporalB = new RTHandle[2];
+        private readonly RTHandle[] _temporalC = new RTHandle[2];
         private readonly RTHandle[] _surface = new RTHandle[2];
         private int _current;
 
         public RTHandle TemporalA => _temporalA[_current];
         public RTHandle TemporalB => _temporalB[_current];
+        public RTHandle TemporalC => _temporalC[_current];
         public RTHandle Surface => _surface[_current];
         public RTHandle PreviousA => _temporalA[1 - _current];
         public RTHandle PreviousB => _temporalB[1 - _current];
+        public RTHandle PreviousC => _temporalC[1 - _current];
         public RTHandle PreviousSurface => _surface[1 - _current];
+
+        // How much each pixel's reused light changed this frame (Shaders/Temporal.hlsl).
+        public RTHandle Change { get; private set; }
 
         // Whether last frame's temporal reservoirs and surfaces hold this camera's last frame.
         public bool HistoryValid { get; set; }
@@ -45,9 +52,8 @@ namespace ReSTIRGI
         public RTHandle MotionVectors { get; private set; }
         public RTHandle DenoiserInput { get; private set; }
         public RTHandle Denoised { get; private set; }
-        // All ones: ReSTIR GI doesn't tell NRD about changes yet (phase 3).
+        // Written by the spatial pass from Change: 1 keeps the denoiser's history, 0 drops it.
         public RTHandle Confidence { get; private set; }
-        public bool ConfidenceNeedsClear { get; set; }
         // Whether the denoiser's history is unusable: new targets.
         public bool DenoiserHistoryInvalid { get; set; }
 
@@ -74,10 +80,13 @@ namespace ReSTIRGI
             Output = Allocate(width, height, "ReSTIRGIOutput");
             InitialA = Allocate(width, height, "ReSTIRGIInitialA", GraphicsFormat.R32G32B32A32_UInt);
             InitialB = Allocate(width, height, "ReSTIRGIInitialB", GraphicsFormat.R32G32B32A32_UInt);
+            InitialC = Allocate(width, height, "ReSTIRGIInitialC", GraphicsFormat.R32G32B32A32_UInt);
+            Change = Allocate(width, height, "ReSTIRGIChange", GraphicsFormat.R16_SFloat);
             for (int i = 0; i < 2; i++)
             {
                 _temporalA[i] = Allocate(width, height, "ReSTIRGITemporalA" + i, GraphicsFormat.R32G32B32A32_UInt);
                 _temporalB[i] = Allocate(width, height, "ReSTIRGITemporalB" + i, GraphicsFormat.R32G32B32A32_UInt);
+                _temporalC[i] = Allocate(width, height, "ReSTIRGITemporalC" + i, GraphicsFormat.R32G32B32A32_UInt);
                 _surface[i] = Allocate(width, height, "ReSTIRGISurface" + i, GraphicsFormat.R32G32B32A32_UInt);
             }
             HistoryValid = false;
@@ -98,7 +107,6 @@ namespace ReSTIRGI
             DenoiserInput = Allocate(width, height, "ReSTIRGIDenoiserInput", GraphicsFormat.R16G16B16A16_SFloat);
             Denoised = Allocate(width, height, "ReSTIRGIDenoised", GraphicsFormat.R16G16B16A16_SFloat);
             Confidence = Allocate(width, height, "ReSTIRGIConfidence", GraphicsFormat.R8_UNorm);
-            ConfidenceNeedsClear = true;
             DenoiserHistoryInvalid = true;
         }
 
@@ -159,13 +167,16 @@ namespace ReSTIRGI
             Radiance = Accumulation = Output = null;
             InitialA?.Release();
             InitialB?.Release();
-            InitialA = InitialB = null;
+            InitialC?.Release();
+            Change?.Release();
+            InitialA = InitialB = InitialC = Change = null;
             for (int i = 0; i < 2; i++)
             {
                 _temporalA[i]?.Release();
                 _temporalB[i]?.Release();
+                _temporalC[i]?.Release();
                 _surface[i]?.Release();
-                _temporalA[i] = _temporalB[i] = _surface[i] = null;
+                _temporalA[i] = _temporalB[i] = _temporalC[i] = _surface[i] = null;
             }
             HistoryValid = false;
             ReleaseDenoiserTargets();

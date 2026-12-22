@@ -33,6 +33,27 @@ RWTexture2D<float4> _ReSTIRGINormalRoughness;
 RWTexture2D<float4> _ReSTIRGIMotionVectors;
 RWTexture2D<float4> _ReSTIRGIDenoiserInput;
 Texture2D<float2> _ReSTIRGIMotion;
+// Written by the temporal pass: how much each pixel's reused light changed. Becomes NRD's confidence (1 keeps history).
+RWTexture2D<float> _ReSTIRGIChange;
+RWTexture2D<float> _ReSTIRGIConfidence;
+
+// The change around a pixel: each pixel's history sample is a random one, so one pixel alone is noisy.
+float ReSTIRGIGatherChange(int2 pixel)
+{
+    const ReSTIRGIConstants c = _ReSTIRGIConstants[0];
+    float sum = 0.0;
+    float count = 0.0;
+    for (int y = -1; y <= 1; y++)
+        for (int x = -1; x <= 1; x++)
+        {
+            const int2 p = pixel + int2(x, y) * 3;
+            if (any(p < 0) || any(p >= int2(c.size)))
+                continue;
+            sum += _ReSTIRGIChange[p];
+            count += 1.0;
+        }
+    return sum / max(count, 1.0);
+}
 
 ReSTIRGIReservoir ReSTIRGILoadTemporal(int2 pixel, float historyLength)
 {
@@ -181,6 +202,12 @@ void ReSTIRGISpatial(uint2 pixel)
         _ReSTIRGINormalRoughness[pixel] = NRD_FrontEnd_PackNormalAndRoughness(view.valid ? view.normal : float3(0.0, 0.0, 1.0), 1.0, 0.0);
         _ReSTIRGIMotionVectors[pixel] = float4(_ReSTIRGIMotion.Load(int3(pixel, 0)), 0.0, 0.0);
         _ReSTIRGIDenoiserInput[pixel] = RELAX_FrontEnd_PackRadianceAndHitDist(estimate, hitDistance, true);
+        _ReSTIRGIConfidence[pixel] = saturate(1.0 - c.changeSensitivity * ReSTIRGIGatherChange(pixel));
+    }
+    if (c.debugView == RESTIR_GI_DEBUG_LIGHT_CHANGE)
+    {
+        const float confidence = saturate(1.0 - c.changeSensitivity * ReSTIRGIGatherChange(pixel));
+        _ReSTIRGIDebugOutput[pixel] = surface.valid ? float4(confidence.xxx, 1.0) : float4(0.0, 0.0, 0.3, 1.0);
     }
 
     float3 result = estimate;

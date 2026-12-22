@@ -34,6 +34,10 @@ System.Action<string> apply = settings =>
             case "radius": s.spatialRadius.Override(float.Parse(kv[1], System.Globalization.CultureInfo.InvariantCulture)); break;
             case "weights": s.misWeights.Override((ReSTIRGI.ReSTIRGIMisWeights)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIMisWeights), kv[1])); break;
             case "permutation": s.permutationSampling.Override(kv[1] == "1"); break;
+            case "lightRays": s.lightTracedRays.Override(int.Parse(kv[1])); break;
+            case "lightCandidates": s.lightCandidates.Override(int.Parse(kv[1])); break;
+            case "boost": s.disocclusionBoost.Override(int.Parse(kv[1])); break;
+            case "change": s.changeHandling.Override(kv[1] == "1"); break;
             default: throw new System.ArgumentException("unknown key " + kv[0]);
         }
     }

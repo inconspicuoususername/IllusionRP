@@ -22,6 +22,12 @@ Unity ignores this folder (`Tools~`).
   their frame, so what's left is the GI's own lag. `signal=Radiance` measures the raw reuse output against the accumulation.
 - `motion.py`: error of the motion frames by pixel age (frames since the direction came into view), with a floor
   (two still frames against each other); writes motion | reference | band-pass error pictures.
+- `lightstep.cs` / `lightstep.py`: step response to a light change in a still view: turns the flashlight by an angle
+  once, or switches off lights by name (`off=CeilingLight`), and writes the GI at given frames after; the last one is the
+  settled reference. Angle 0 without `off` measures the still view's own noise over time.
+- `changestats.cs`: statistics of this frame's change signal and denoiser confidence (run twice: request, read).
+- `frametime.cs`: mean whole-frame time over 300 frames (run twice).
+- `setup.cs` also labels the flashlight's lamp `ReSTIRGIDynamicLight` until the prefab carries it.
 - `relax.cs`: overrides RELAX settings (history fix, pre-blur, anti-firefly, ...) through
   `VulkanRayTracedGIDenoiser.RelaxOverride`.
 

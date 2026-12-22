@@ -9,6 +9,8 @@ StructuredBuffer<ReSTIRGIConstants> _ReSTIRGIConstants;
 Texture2D<float> _ReSTIRGIDepth;
 Texture2D<float4> _ReSTIRGINormals;
 RaytracingAccelerationStructure _ReSTIRGIScene;
+// Boxes whose history is dropped this frame (ReSTIRGIInvalidation): min and max corners, two entries per box.
+StructuredBuffer<float4> _ReSTIRGIInvalidations;
 
 // The visible surface at a pixel.
 struct ReSTIRGISurface
@@ -60,6 +62,23 @@ float3 ReSTIRGISampleCosine(float3 normal, float2 u)
     const float3 tangent = normalize(abs(normal.y) < 0.999 ? cross(normal, float3(0, 1, 0)) : cross(normal, float3(1, 0, 0)));
     const float3 bitangent = cross(normal, tangent);
     return normalize(tangent * (r * cos(phi)) + bitangent * (r * sin(phi)) + normal * sqrt(max(0.0, 1.0 - u.x)));
+}
+
+// Rounded to 8-bit unorm, as reservoirs store albedo: what's computed from a stored value must match what was
+// computed before storing it, or relighting reports changes that aren't there.
+float3 ReSTIRGIQuantizeUnorm8(float3 v)
+{
+    return round(saturate(v) * 255.0) / 255.0;
+}
+
+// Whether a point is inside one of this frame's invalidated boxes.
+bool ReSTIRGIInvalidated(float3 position)
+{
+    const uint count = _ReSTIRGIConstants[0].invalidationCount;
+    for (uint i = 0; i < count; i++)
+        if (all(position >= _ReSTIRGIInvalidations[2 * i].xyz) && all(position <= _ReSTIRGIInvalidations[2 * i + 1].xyz))
+            return true;
+    return false;
 }
 
 #endif

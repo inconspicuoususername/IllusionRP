@@ -72,6 +72,9 @@ namespace ReSTIRGI
         {
             if (!_cameras.TryGetValue(camera.GetEntityId(), out var state))
                 _cameras.Add(camera.GetEntityId(), state = new ReSTIRGICamera());
+            // Light changes and invalidations apply to the frame they happen in, so a camera that skipped a frame missed them.
+            if (state.LastUsedFrame != Time.frameCount && state.LastUsedFrame != Time.frameCount - 1)
+                state.HistoryValid = false;
             state.LastUsedFrame = Time.frameCount;
             state.CameraName = camera.name;
             return state;

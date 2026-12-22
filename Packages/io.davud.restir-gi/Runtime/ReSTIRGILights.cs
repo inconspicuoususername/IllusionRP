@@ -1,4 +1,6 @@
-// The punctual lights ReSTIR GI evaluates at its hits: point, spot and directional, with spot cookies.
+// The punctual lights ReSTIR GI evaluates at its hits: point, spot and directional, with spot cookies. Static lights
+// are cached in reused samples, and a change to one (or ReSTIRGIInvalidation.Invalidate(Light)) drops the history it
+// lit. Dynamic lights (ReSTIRGIDynamicLight) are evaluated live every frame.
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
@@ -31,6 +33,9 @@ namespace ReSTIRGI
     internal sealed class ReSTIRGILights : IDisposable
     {
         public const int MaxLights = 64;
+        public const int MaxDynamicLights = 8;
+        // Entries, two per changed light (before and after). More changes than fit drop all history instead.
+        public const int MaxChangedLights = 32;
         public const int MaxCookies = 8;
         private const int CookieSize = 256;
 
@@ -38,15 +43,35 @@ namespace ReSTIRGI
         private readonly List<Texture> _cookies = new();
         private readonly List<Texture> _copiedCookies = new();
         private readonly ReSTIRGILight[] _upload = new ReSTIRGILight[MaxLights];
+        private readonly ReSTIRGILight[] _dynamicUpload = new ReSTIRGILight[MaxDynamicLights];
+        private readonly ReSTIRGILight[] _previousDynamicUpload = new ReSTIRGILight[MaxDynamicLights];
+        private readonly ReSTIRGILight[] _changedUpload = new ReSTIRGILight[MaxChangedLights];
+        // Static lights as uploaded last frame and this frame, by light.
+        private Dictionary<EntityId, ReSTIRGILight> _previousStatic = new();
+        private Dictionary<EntityId, ReSTIRGILight> _currentStatic = new();
         private int _collectedFrame = -1;
         private bool _reportedOverflow;
 
         public GraphicsBuffer Buffer { get; } = new(GraphicsBuffer.Target.Structured, MaxLights, ReSTIRGILight.Stride) { name = "ReSTIRGILights" };
+        public GraphicsBuffer DynamicBuffer { get; } = new(GraphicsBuffer.Target.Structured, MaxDynamicLights, ReSTIRGILight.Stride) { name = "ReSTIRGIDynamicLights" };
+        public GraphicsBuffer PreviousDynamicBuffer { get; } = new(GraphicsBuffer.Target.Structured, MaxDynamicLights, ReSTIRGILight.Stride) { name = "ReSTIRGIPreviousDynamicLights" };
+        public GraphicsBuffer ChangedBuffer { get; } = new(GraphicsBuffer.Target.Structured, MaxChangedLights, ReSTIRGILight.Stride) { name = "ReSTIRGIChangedLights" };
+        // This frame's invalidated boxes (ReSTIRGIInvalidation): min and max corners.
+        public GraphicsBuffer InvalidationBuffer { get; } = new(GraphicsBuffer.Target.Structured, 2 * ReSTIRGIInvalidation.MaxBoxes, 16) { name = "ReSTIRGIInvalidations" };
+        private readonly Vector4[] _invalidationUpload = new Vector4[2 * ReSTIRGIInvalidation.MaxBoxes];
 
         // One slice per distinct cookie texture, resampled to CookieSize.
         public RenderTexture Cookies { get; }
 
+        // Static lights.
         public int Count { get; private set; }
+        public int DynamicCount { get; private set; }
+        public int PreviousDynamicCount { get; private set; }
+        // Entries in ChangedBuffer this frame.
+        public int ChangedCount { get; private set; }
+        // More static lights changed this frame than ChangedBuffer holds: all history is stale.
+        public bool ChangedOverflow { get; private set; }
+        public int InvalidationCount { get; private set; }
 
         public ReSTIRGILights()
         {
@@ -61,40 +86,106 @@ namespace ReSTIRGI
         // Changes whenever anything the GPU list holds does.
         public int Hash { get; private set; }
 
-        // Once per frame: finds the lights and fills the upload. Upload then writes it on a command buffer.
+        // Once per frame: finds the lights, compares the static ones with last frame and fills the uploads. Upload then
+        // writes them on a command buffer.
         public void Collect()
         {
             if (_collectedFrame == Time.frameCount)
                 return;
             _collectedFrame = Time.frameCount;
+            Array.Copy(_dynamicUpload, _previousDynamicUpload, DynamicCount);
+            PreviousDynamicCount = DynamicCount;
+            (_previousStatic, _currentStatic) = (_currentStatic, _previousStatic);
+            _currentStatic.Clear();
             _found.Clear();
             _found.AddRange(Object.FindObjectsByType<Light>(FindObjectsInactive.Exclude, FindObjectsSortMode.None));
             _found.Sort((a, b) => a.GetEntityId().CompareTo(b.GetEntityId()));
             _cookies.Clear();
-            Count = 0;
+            Count = DynamicCount = ChangedCount = 0;
+            ChangedOverflow = false;
             int hash = 17;
+            var forced = ReSTIRGIInvalidation.TakeLights();
             foreach (var light in _found)
             {
                 if (!light.isActiveAndEnabled || light.intensity <= 0.0f || light.type is not (LightType.Point or LightType.Spot or LightType.Directional))
                     continue;
+                var item = Convert(light);
+                hash = HashCode.Combine(hash, item.PositionType, item.DirectionRange, item.ColorCookie, item.Spot, item.Right);
+                if (light.TryGetComponent(out ReSTIRGIDynamicLight label) && label.isActiveAndEnabled)
+                {
+                    if (DynamicCount < MaxDynamicLights)
+                        _dynamicUpload[DynamicCount++] = item;
+                    else
+                        ReportOverflow($"ReSTIR GI evaluates only the first {MaxDynamicLights} dynamic lights.");
+                    continue;
+                }
                 if (Count == MaxLights)
                 {
-                    if (!_reportedOverflow)
-                        Debug.LogWarning($"ReSTIR GI evaluates only the first {MaxLights} lights.");
-                    _reportedOverflow = true;
-                    break;
+                    ReportOverflow($"ReSTIR GI evaluates only the first {MaxLights} static lights.");
+                    continue;
                 }
-                var item = Convert(light);
                 _upload[Count++] = item;
-                hash = HashCode.Combine(hash, item.PositionType, item.DirectionRange, item.ColorCookie, item.Spot, item.Right);
+                var id = light.GetEntityId();
+                _currentStatic[id] = item;
+                bool known = _previousStatic.TryGetValue(id, out var before);
+                if (!known)
+                    AddChanged(item);
+                else if (!Same(before, item))
+                {
+                    AddChanged(before);
+                    AddChanged(item);
+                }
+                else if (forced.Contains(id))
+                    AddChanged(item);
             }
-            Hash = HashCode.Combine(hash, Count);
+            // Static lights that were there last frame and aren't now: switched off, removed, or labelled dynamic.
+            foreach (var pair in _previousStatic)
+                if (!_currentStatic.ContainsKey(pair.Key))
+                    AddChanged(pair.Value);
+            Hash = HashCode.Combine(hash, Count, DynamicCount);
+
+            var boxes = ReSTIRGIInvalidation.TakeBoxes();
+            InvalidationCount = boxes.Count;
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                _invalidationUpload[2 * i] = boxes[i].min;
+                _invalidationUpload[2 * i + 1] = boxes[i].max;
+            }
+        }
+
+        private void AddChanged(ReSTIRGILight item)
+        {
+            if (ChangedCount < MaxChangedLights)
+                _changedUpload[ChangedCount++] = item;
+            else
+                ChangedOverflow = true;
+        }
+
+        private static bool Same(ReSTIRGILight a, ReSTIRGILight b)
+        {
+            return a.PositionType == b.PositionType && a.DirectionRange == b.DirectionRange && a.ColorCookie == b.ColorCookie
+                && a.Spot == b.Spot && a.Right == b.Right && a.Up == b.Up;
+        }
+
+        private void ReportOverflow(string message)
+        {
+            if (!_reportedOverflow)
+                Debug.LogWarning(message);
+            _reportedOverflow = true;
         }
 
         public void Upload(CommandBuffer cmd)
         {
             if (Count > 0)
                 cmd.SetBufferData(Buffer, _upload, 0, 0, Count);
+            if (DynamicCount > 0)
+                cmd.SetBufferData(DynamicBuffer, _dynamicUpload, 0, 0, DynamicCount);
+            if (PreviousDynamicCount > 0)
+                cmd.SetBufferData(PreviousDynamicBuffer, _previousDynamicUpload, 0, 0, PreviousDynamicCount);
+            if (ChangedCount > 0)
+                cmd.SetBufferData(ChangedBuffer, _changedUpload, 0, 0, ChangedCount);
+            if (InvalidationCount > 0)
+                cmd.SetBufferData(InvalidationBuffer, _invalidationUpload, 0, 0, 2 * InvalidationCount);
             for (int i = 0; i < _cookies.Count; i++)
             {
                 if (i < _copiedCookies.Count && _copiedCookies[i] == _cookies[i])
@@ -146,6 +237,10 @@ namespace ReSTIRGI
         public void Dispose()
         {
             Buffer.Dispose();
+            DynamicBuffer.Dispose();
+            PreviousDynamicBuffer.Dispose();
+            ChangedBuffer.Dispose();
+            InvalidationBuffer.Dispose();
             Cookies.Release();
             Object.DestroyImmediate(Cookies);
         }

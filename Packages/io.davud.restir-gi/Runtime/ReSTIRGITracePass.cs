@@ -16,7 +16,7 @@ namespace ReSTIRGI
     [StructLayout(LayoutKind.Sequential)]
     internal struct ReSTIRGIConstants
     {
-        public const int Stride = 176;
+        public const int Stride = 208;
 
         // From pixel coordinates and device depth to a camera-relative world position.
         public Matrix4x4 TexelToWorld;
@@ -40,7 +40,16 @@ namespace ReSTIRGI
         public uint Permutation;
         public uint HistoryValid;
         public uint Width, Height;
-        public uint Padding0, Padding1;
+        public uint DynamicLightCount;
+        public uint PreviousDynamicLightCount;
+        public uint ChangedLightCount;
+        public uint InvalidationCount;
+        public float ChangeSensitivity;
+        public uint ChangeHandling;
+        public uint LightSampleCount;
+        public uint LightCandidates;
+        public uint DisocclusionBoost;
+        public uint Padding0;
     }
 
     internal sealed class ReSTIRGITracePass : ScriptableRenderPass, IDisposable
@@ -55,6 +64,9 @@ namespace ReSTIRGI
         private readonly PathTracingInlineDispatcher _temporal = new();
         private readonly PathTracingInlineDispatcher _spatial = new();
         private readonly PathTracingInlineDispatcher _hitDebug = new();
+        private readonly PathTracingInlineDispatcher _lightTrace = new();
+        // Light-traced samples, three entries each (Shaders/LightSamples.hlsl).
+        private GraphicsBuffer _lightSamples;
         private readonly GraphicsBuffer _constants = new(GraphicsBuffer.Target.Structured, 1, ReSTIRGIConstants.Stride) { name = "ReSTIRGIConstants" };
         private readonly ReSTIRGIConstants[] _constantsUpload = new ReSTIRGIConstants[1];
         private readonly ComputeShader _composite = Resources.Load<ComputeShader>("ReSTIRGIComposite");
@@ -71,6 +83,9 @@ namespace ReSTIRGI
             internal PathTracingInlineDispatcher Temporal;
             internal PathTracingInlineDispatcher Spatial;
             internal PathTracingInlineDispatcher HitDebug;
+            internal PathTracingInlineDispatcher LightTrace;
+            internal GraphicsBuffer LightSamples;
+            internal int LightSampleCount;
             internal bool HitView;
             internal bool Denoise;
             internal GraphicsBuffer Constants;
@@ -85,18 +100,21 @@ namespace ReSTIRGI
             internal TextureHandle DebugOutput;
             internal TextureHandle InitialA;
             internal TextureHandle InitialB;
+            internal TextureHandle InitialC;
             internal TextureHandle TemporalA;
             internal TextureHandle TemporalB;
+            internal TextureHandle TemporalC;
             internal TextureHandle Surface;
             internal TextureHandle PreviousA;
             internal TextureHandle PreviousB;
+            internal TextureHandle PreviousC;
             internal TextureHandle PreviousSurface;
+            internal TextureHandle Change;
             internal TextureHandle ViewZ;
             internal TextureHandle NormalRoughness;
             internal TextureHandle MotionVectors;
             internal TextureHandle DenoiserInput;
             internal TextureHandle Confidence;
-            internal bool ClearConfidence;
             internal int Frame;
             internal int Width;
             internal int Height;
@@ -149,15 +167,20 @@ namespace ReSTIRGI
             var state = _lighting.GetCamera(camera);
             state.EnsureTargets(width, height);
             bool accumulate = settings.accumulate.value && !hitView;
+            int lightSamples = lights.DynamicCount > 0 ? settings.lightTracedRays.value : 0;
+            EnsureLightSamples(lights.DynamicCount * lightSamples);
             bool denoise = !hitView && !accumulate && settings.denoiser.value != ReSTIRGIDenoiser.None && _lighting.Denoiser is { IsAvailable: true } && _composite;
             state.EnsureDenoiserTargets(denoise);
             state.EnsureCaptureTargets(ReSTIRGILighting.Capture);
             int accumulated = state.Accumulate(accumulate,
                 HashCode.Combine(camera.worldToCameraMatrix, camera.nonJitteredProjectionMatrix, width, height), lights.Hash,
                 HashCode.Combine(settings.bounces.value, settings.temporalReuse.value, settings.historyLength.value, settings.spatialSamples.value,
-                    settings.spatialRadius.value, settings.misWeights.value, settings.permutationSampling.value), world.Scene.TransformsChanged);
-            // The hit views skip the pipeline, so the history goes stale.
-            if (hitView)
+                    settings.spatialRadius.value, settings.misWeights.value, settings.permutationSampling.value,
+                    HashCode.Combine(settings.lightTracedRays.value, settings.lightCandidates.value, settings.changeHandling.value,
+                        settings.disocclusionBoost.value)), world.Scene.TransformsChanged);
+            // The hit views skip the pipeline, so the history goes stale. More light changes than fit in the list
+            // could be anywhere.
+            if (hitView || lights.ChangedOverflow)
                 state.HistoryValid = false;
             Vector3 forward = camera.transform.forward;
             _constantsUpload[0] = new ReSTIRGIConstants
@@ -182,7 +205,16 @@ namespace ReSTIRGI
                 Permutation = settings.permutationSampling.value ? 1u : 0u,
                 HistoryValid = state.HistoryValid ? 1u : 0u,
                 Width = (uint)width,
-                Height = (uint)height
+                Height = (uint)height,
+                DynamicLightCount = (uint)lights.DynamicCount,
+                PreviousDynamicLightCount = (uint)lights.PreviousDynamicCount,
+                ChangedLightCount = (uint)lights.ChangedCount,
+                InvalidationCount = (uint)lights.InvalidationCount,
+                ChangeSensitivity = settings.changeSensitivity.value,
+                ChangeHandling = settings.changeHandling.value ? 1u : 0u,
+                LightSampleCount = (uint)lightSamples,
+                LightCandidates = (uint)settings.lightCandidates.value,
+                DisocclusionBoost = (uint)settings.disocclusionBoost.value
             };
             bool screenMotion = resourceData.motionVectorColor.IsValid();
             var exposure = renderGraph.ImportTexture(_rendererData.GetExposureTexture());
@@ -197,6 +229,9 @@ namespace ReSTIRGI
                 passData.Temporal = _temporal;
                 passData.Spatial = _spatial;
                 passData.HitDebug = _hitDebug;
+                passData.LightTrace = _lightTrace;
+                passData.LightSamples = _lightSamples;
+                passData.LightSampleCount = lightSamples;
                 passData.HitView = hitView;
                 passData.Denoise = denoise;
                 passData.Constants = _constants;
@@ -222,19 +257,27 @@ namespace ReSTIRGI
                 {
                     passData.InitialA = renderGraph.ImportTexture(state.InitialA);
                     passData.InitialB = renderGraph.ImportTexture(state.InitialB);
+                    passData.InitialC = renderGraph.ImportTexture(state.InitialC);
                     passData.TemporalA = renderGraph.ImportTexture(state.TemporalA);
                     passData.TemporalB = renderGraph.ImportTexture(state.TemporalB);
+                    passData.TemporalC = renderGraph.ImportTexture(state.TemporalC);
                     passData.Surface = renderGraph.ImportTexture(state.Surface);
                     passData.PreviousA = renderGraph.ImportTexture(state.PreviousA);
                     passData.PreviousB = renderGraph.ImportTexture(state.PreviousB);
+                    passData.PreviousC = renderGraph.ImportTexture(state.PreviousC);
                     passData.PreviousSurface = renderGraph.ImportTexture(state.PreviousSurface);
+                    passData.Change = renderGraph.ImportTexture(state.Change);
                     builder.UseTexture(passData.InitialA, AccessFlags.ReadWrite);
                     builder.UseTexture(passData.InitialB, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.InitialC, AccessFlags.ReadWrite);
                     builder.UseTexture(passData.TemporalA, AccessFlags.ReadWrite);
                     builder.UseTexture(passData.TemporalB, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.TemporalC, AccessFlags.ReadWrite);
                     builder.UseTexture(passData.Surface, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.Change, AccessFlags.ReadWrite);
                     builder.UseTexture(passData.PreviousA);
                     builder.UseTexture(passData.PreviousB);
+                    builder.UseTexture(passData.PreviousC);
                     builder.UseTexture(passData.PreviousSurface);
                 }
                 if (denoise)
@@ -244,8 +287,6 @@ namespace ReSTIRGI
                     passData.MotionVectors = renderGraph.ImportTexture(state.MotionVectors);
                     passData.DenoiserInput = renderGraph.ImportTexture(state.DenoiserInput);
                     passData.Confidence = renderGraph.ImportTexture(state.Confidence);
-                    passData.ClearConfidence = state.ConfidenceNeedsClear;
-                    state.ConfidenceNeedsClear = false;
                     builder.UseTexture(passData.ViewZ, AccessFlags.Write);
                     builder.UseTexture(passData.NormalRoughness, AccessFlags.Write);
                     builder.UseTexture(passData.MotionVectors, AccessFlags.Write);
@@ -310,11 +351,6 @@ namespace ReSTIRGI
             data.World.CopyDeformedVertices(cmd);
             data.Lights.Upload(cmd);
             cmd.SetBufferData(data.Constants, data.ConstantsUpload);
-            if (data.ClearConfidence)
-            {
-                cmd.SetRenderTarget(data.Confidence);
-                cmd.ClearRenderTarget(false, true, Color.white);
-            }
             if (data.HitView)
             {
                 var hit = BindCommon(cmd, data, data.HitDebug);
@@ -323,22 +359,39 @@ namespace ReSTIRGI
                 return;
             }
 
+            if (data.LightSampleCount > 0)
+            {
+                var lightTrace = BindCommon(cmd, data, data.LightTrace);
+                lightTrace.SetBuffer(cmd, ShaderIDs._ReSTIRGILightSamples, data.LightSamples);
+                // The generator adds this texture to keep the material samplers bound when a program reads no 2D texture.
+                lightTrace.SetTexture(cmd, ShaderIDs._PathTracingInlineSamplerProbe, Texture2D.blackTexture);
+                data.LightTrace.Dispatch(cmd, data.LightSampleCount, data.Lights.DynamicCount);
+            }
+
             var sample = BindCommon(cmd, data, data.Sample);
+            sample.SetBuffer(cmd, ShaderIDs._ReSTIRGILightSamples, data.LightSamples);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousSurface, data.PreviousSurface);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGIMotion, data.Motion);
             sample.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialA, data.InitialA);
             sample.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialB, data.InitialB);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialC, data.InitialC);
             sample.SetTexture(cmd, ShaderIDs._ReSTIRGISurface, data.Surface);
             data.Sample.Dispatch(cmd, data.Width, data.Height);
 
             var temporal = BindCommon(cmd, data, data.Temporal);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialA, data.InitialA);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialB, data.InitialB);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialC, data.InitialC);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGISurface, data.Surface);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousA, data.PreviousA);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousB, data.PreviousB);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousC, data.PreviousC);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousSurface, data.PreviousSurface);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIMotion, data.Motion);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalA, data.TemporalA);
             temporal.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalB, data.TemporalB);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalC, data.TemporalC);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIChange, data.Change);
             data.Temporal.Dispatch(cmd, data.Width, data.Height);
 
             var spatial = BindCommon(cmd, data, data.Spatial);
@@ -355,6 +408,8 @@ namespace ReSTIRGI
             spatial.SetTexture(cmd, ShaderIDs._ReSTIRGINormalRoughness, data.Denoise ? data.NormalRoughness : data.Accumulation);
             spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIMotionVectors, data.Denoise ? data.MotionVectors : data.Accumulation);
             spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIDenoiserInput, data.Denoise ? data.DenoiserInput : data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIChange, data.Change);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIConfidence, data.Denoise ? data.Confidence : data.Change);
             data.Spatial.Dispatch(cmd, data.Width, data.Height);
         }
 
@@ -368,6 +423,10 @@ namespace ReSTIRGI
             target.SetTexture(cmd, ShaderIDs._ReSTIRGIDepth, data.Depth);
             target.SetTexture(cmd, ShaderIDs._ReSTIRGINormals, data.Normals);
             target.SetBuffer(cmd, ShaderIDs._ReSTIRGILights, data.Lights.Buffer);
+            target.SetBuffer(cmd, ShaderIDs._ReSTIRGIDynamicLights, data.Lights.DynamicBuffer);
+            target.SetBuffer(cmd, ShaderIDs._ReSTIRGIPreviousDynamicLights, data.Lights.PreviousDynamicBuffer);
+            target.SetBuffer(cmd, ShaderIDs._ReSTIRGIChangedLights, data.Lights.ChangedBuffer);
+            target.SetBuffer(cmd, ShaderIDs._ReSTIRGIInvalidations, data.Lights.InvalidationBuffer);
             target.SetTexture(cmd, ShaderIDs._ReSTIRGICookies, data.Lights.Cookies);
             target.SetTexture(cmd, ShaderIDs._ReSTIRGIExposure, data.Exposure);
             return target;
@@ -432,7 +491,8 @@ namespace ReSTIRGI
                     throw new InvalidOperationException("the inline scene records are unavailable.");
                 bool ready = hitView
                     ? Prepare(_hitDebug, ReSTIRGIPrograms.HitDebug)
-                    : Prepare(_sample, ReSTIRGIPrograms.Sample) 
+                    : Prepare(_lightTrace, ReSTIRGIPrograms.LightTrace)
+                      & Prepare(_sample, ReSTIRGIPrograms.Sample) 
                       & Prepare(_temporal, ReSTIRGIPrograms.Temporal) 
                       & Prepare(_spatial, ReSTIRGIPrograms.Spatial);
                 _failure = null;
@@ -453,6 +513,16 @@ namespace ReSTIRGI
                 throw new InvalidOperationException($"its program {programName} isn't generated: run Tools/IllusionRP/Generate Inline Evaluators.");
             dispatch.SetProgram(program);
             return dispatch.Prepare() == PathTracingInlineReadiness.Ready;
+        }
+
+        // Room for this many light-traced samples (at least one, since the sample program always reads the buffer).
+        private void EnsureLightSamples(int count)
+        {
+            int entries = 3 * Math.Max(count, 1);
+            if (_lightSamples != null && _lightSamples.count >= entries)
+                return;
+            _lightSamples?.Dispose();
+            _lightSamples = new GraphicsBuffer(GraphicsBuffer.Target.Structured, entries, 16) { name = "ReSTIRGILightSamples" };
         }
 
         // Pixel coordinates (centres at +0.5) and device depth to a world position relative to the camera, through the projection the
@@ -486,6 +556,8 @@ namespace ReSTIRGI
             _temporal.Dispose();
             _spatial.Dispose();
             _hitDebug.Dispose();
+            _lightTrace.Dispose();
+            _lightSamples?.Dispose();
             _constants.Dispose();
         }
 
@@ -518,6 +590,17 @@ namespace ReSTIRGI
             public static readonly int _ReSTIRGIPreviousB = Shader.PropertyToID("_ReSTIRGIPreviousB");
             public static readonly int _ReSTIRGIPreviousSurface = Shader.PropertyToID("_ReSTIRGIPreviousSurface");
             public static readonly int _ReSTIRGISize = Shader.PropertyToID("_ReSTIRGISize");
+            public static readonly int _ReSTIRGIInitialC = Shader.PropertyToID("_ReSTIRGIInitialC");
+            public static readonly int _ReSTIRGITemporalC = Shader.PropertyToID("_ReSTIRGITemporalC");
+            public static readonly int _ReSTIRGIPreviousC = Shader.PropertyToID("_ReSTIRGIPreviousC");
+            public static readonly int _ReSTIRGIChange = Shader.PropertyToID("_ReSTIRGIChange");
+            public static readonly int _ReSTIRGIConfidence = Shader.PropertyToID("_ReSTIRGIConfidence");
+            public static readonly int _ReSTIRGIDynamicLights = Shader.PropertyToID("_ReSTIRGIDynamicLights");
+            public static readonly int _ReSTIRGIPreviousDynamicLights = Shader.PropertyToID("_ReSTIRGIPreviousDynamicLights");
+            public static readonly int _ReSTIRGIChangedLights = Shader.PropertyToID("_ReSTIRGIChangedLights");
+            public static readonly int _ReSTIRGIInvalidations = Shader.PropertyToID("_ReSTIRGIInvalidations");
+            public static readonly int _ReSTIRGILightSamples = Shader.PropertyToID("_ReSTIRGILightSamples");
+            public static readonly int _PathTracingInlineSamplerProbe = Shader.PropertyToID("_PathTracingInlineSamplerProbe");
         }
     }
 }

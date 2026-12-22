@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Living, phase 2 (reuse) |
+| Status | Living, phase 3 (change handling) |
 | Date | 2026-12-22 |
 | Plan | `Docs/rtgi-rework.md` in KIY (phases, measurements) |
 | Related | IllusionRP specs: Ray Traced Global Illumination (external implementation), Inline Ray Tracing (declared programs), Ray Tracing Scene |
@@ -41,7 +41,7 @@ now; the plan and the numbers live in the KIY doc.
 
 ## Estimate
 
-- Per pixel, one cosine-distributed path from the visible surface. With cosine sampling, the radiance it brings back
+- Per pixel, a cosine-distributed path from the visible surface, resampled with light-traced candidates (below). With cosine sampling, the radiance it brings back
   estimates the irradiance over pi that the lit shaders multiply by albedo (as with SH probes).
 - At each hit: the material's emission, plus the hit's diffuse albedo over pi times the direct irradiance of every
   light. Each light that can reach the hit gets its own shadow ray. URP's raster formulas: inverse square with a smooth
@@ -50,17 +50,57 @@ now; the plan and the numbers live in the KIY doc.
 - Hits are Lambertian: no specular lobe at the hit yet. `bounces` sets how many surfaces a path visits (1 by default);
   later bounces are cosine sampled with the albedo as throughput.
 
+## Lights and change handling
+
+- **Static and dynamic lights** (`Runtime/ReSTIRGILights.cs`). A `ReSTIRGIDynamicLight` component labels a light that
+  changes every frame (KIY's flashlight). Up to 64 static and 8 dynamic lights; directional, point and spot.
+- **What a sample stores** besides its radiance: the dynamic lights' direct light at its hit (`live`), the static
+  lights' direct light there (`staticLight`), and the hit's albedo and shading normal. The rest (emission, further
+  bounces) is cached as it was found. Both parts are computed from the albedo (8-bit) and normals (16-bit octahedral)
+  as stored, so relighting a sample while nothing changes gives exactly the same value.
+- **Dynamic lights** are relit every frame: the temporal pass re-evaluates `live` for the history sample with this
+  frame's dynamic lights (one shadow ray per dynamic light). For pairwise MIS, the canonical sample is evaluated in last
+  frame's domain with last frame's dynamic lights (kept by `ReSTIRGILights`).
+- **Static lights** are compared with last frame every frame (everything the GPU entry holds). A changed, added or
+  removed light goes into a list as it was and as it is (`ReSTIRGIInvalidation.Invalidate(Light)` forces this). A
+  history sample whose hit is reached by one of them (range, cone, facing; shadows aside) gets `staticLight` re-shaded
+  with all static lights. Light further along the path stays stale. More than 32 entries in one frame drops all history.
+- **Invalidated boxes** (`ReSTIRGIInvalidation.Invalidate(Bounds)`, up to 16 per frame) drop the history of pixels and
+  samples inside them.
+- A camera that skipped a frame drops its history (changes are only reported for the frame they happen in).
+- **Confidence for RELAX:** the temporal pass writes how much the history sample's radiance changed through
+  relighting, relative to it (1 where history was dropped). The history sample is the same path before and after, so
+  this is noise-free. The spatial pass averages it over 9 taps 3 px apart and writes `1 - changeSensitivity x change`
+  as NRD's diffuse confidence. Debug view `LightChange` shows it.
+- `changeHandling` off turns all of this off, for comparisons.
+
+## Light-traced candidates
+
+- `Shaders/LightTrace.hlsl` traces `lightTracedRays` rays from each dynamic light per frame, uniform over its cone (a
+  spot's outer cone, a point light's sphere; directional lights aren't traced), and shades the hits like a path hit.
+  Stored like reservoirs, with the area density of light tracing as the weight.
+- Each pixel offers `lightCandidates` of them (a light at random, then a sample at random), next to its cosine path.
+  Picking uniformly from samples of the light-tracing distribution has that distribution's density, which can be
+  evaluated for any point: cone pdf x cos at the point / distance squared, if the light reaches it (a scene-mask ray,
+  the same mask the light rays use). The candidates are combined with the balance heuristic over both kinds,
+  `w = target / (n_cos p_cos + n_light p_light)`, in solid angle at the pixel; a light-traced candidate needs one
+  visibility ray from the pixel.
+- **Disocclusion boost:** a pixel the temporal pass won't find history for (same reprojection test, no permutation)
+  takes `disocclusionBoost` times the candidates of both kinds.
+
 ## Reuse (GRIS)
 
-Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `Spatial` (which also shades).
+Four programs per frame: `LightTrace` (when there are dynamic lights), `Sample` (the initial sample per pixel),
+`Temporal`, `Spatial` (which also shades).
 
 - **Sample.** The path's first hit (x2), its geometric normal facing the ray, and the radiance leaving it toward the
   pixel. Hits are Lambertian, so that radiance is the same toward any pixel, and a sample moves between pixels by
   reconnecting to x2 (the reconnection shift) with the solid-angle Jacobian
   `(cos at x2 toward the new pixel / d_new^2) / (cos toward the old / d_old^2)`. Misses are empty reservoirs (the
   environment isn't evaluated yet).
-- **Reservoir** (`Shaders/Reservoir.hlsl`): sample, unbiased contribution weight W, confidence M. Packed into two
-  RGBA32_UInt textures; each pixel's surface (position, normal) into a third, kept for next frame.
+- **Reservoir** (`Shaders/Reservoir.hlsl`): sample, unbiased contribution weight W, confidence M, and what relighting
+  needs (above). Packed into three RGBA32_UInt textures (resampling reads only the first two); each pixel's surface
+  (position, normal) into a fourth, kept for next frame.
 - **Target function** at a pixel: luminance of the radiance times the cosine at the pixel, times visibility. Visibility
   is part of it so that a pixel's reservoir always holds a sample it can see: the shading needs no extra shadow ray,
   and the MIS weights see where a neighbour can't produce a sample. A pixel's own sample (traced from it, or tested
@@ -79,8 +119,6 @@ Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `
     visibility rays per neighbour (neighbour's sample at the pixel, the pixel's sample at the neighbour).
   - Constant: confidence over total. One visibility ray per neighbour; biased where neighbours see differently.
 - **Shading:** radiance times cosine over pi times W, for the selected sample.
-- Lighting changes aren't handled yet (phase 3): reused samples keep the radiance they were found with, for up to
-  `historyLength` frames.
 
 ## Denoising
 
@@ -88,8 +126,10 @@ Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `
   accumulating or showing a debug view.
 - The spatial program writes the guides: view-space z (beyond the denoising range, the far plane, where there's no
   surface), normal with roughness 1, URP's motion vectors, and the estimate packed with its first hit distance.
-- Confidence is all ones (no change signal yet). RELAX's anti-firefly is off by default (`antiFirefly`): the rare
+- Confidence comes from change handling (above). RELAX's anti-firefly is off by default (`antiFirefly`): the rare
   bright samples carry real light, and it removed about a third of it.
+- Known: wherever RELAX has little history (new pixels, or confidence dropped by a light change) its output is darker
+  than the input's mean, by up to about 10-20%, while the raw estimate isn't. Tracked in the KIY doc.
 - `ReSTIRGIComposite.compute` (Resources) unpacks the result and applies exposure into `Output`.
 
 ## Outputs and reference
@@ -103,6 +143,8 @@ Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `
   Drawn over the final image. While one of these is shown, indirect diffuse is black and the reservoir history is
   dropped. Misses show dark blue, hits on geometry without a material evaluator magenta.
 - `TemporalConfidence`: each pixel's temporal history, red for none, green at `historyLength`, from the normal pipeline.
+- `JacobianHeatmap`: the average reconnection Jacobian of a pixel's spatial neighbours.
+- `LightChange`: the denoiser confidence, white for full history.
 
 ## Files
 
@@ -110,7 +152,9 @@ Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `
 - `Runtime/ReSTIRGIRegistration.cs`: registration and program declarations.
 - `Runtime/ReSTIRGILighting.cs`: activation, scene update, pass enqueueing.
 - `Runtime/ReSTIRGITracePass.cs`: constants and the trace dispatch.
-- `Runtime/ReSTIRGILights.cs`: the light list and cookie array.
+- `Runtime/ReSTIRGILights.cs`: the static, dynamic and changed light lists, invalidated boxes, cookie array.
+- `Runtime/ReSTIRGIDynamicLight.cs`: the dynamic label.
+- `Runtime/ReSTIRGIInvalidation.cs`: the invalidation API.
 - `Runtime/ReSTIRGICamera.cs`: per-camera targets and the reference accumulation.
 - `Runtime/ReSTIRGIDebugPass.cs`: debug view blit.
 - `Runtime/ReSTIRGICapturePass.cs`: copies the camera colour after opaques while `ReSTIRGILighting.Capture` is on, with
@@ -119,6 +163,8 @@ Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `
 - `Shaders/Common.hlsl`: constants, surface reconstruction, random numbers, sampling.
 - `Shaders/Lights.hlsl`: light evaluation and shadow rays.
 - `Shaders/Reservoir.hlsl`: reservoirs, the reconnection shift, target function, MIS weights.
+- `Shaders/Path.hlsl`: tracing and shading a path (shared by the initial and the light-traced samples).
+- `Shaders/LightTrace.hlsl`, `Shaders/LightSamples.hlsl`: light-traced samples and their candidate density.
 - `Shaders/Sample.hlsl`: the initial samples.
 - `Shaders/Temporal.hlsl`, `Shaders/Spatial.hlsl`: reuse; the spatial program also shades and writes the outputs.
 - `Shaders/HitDebug.hlsl`: the debug view program.

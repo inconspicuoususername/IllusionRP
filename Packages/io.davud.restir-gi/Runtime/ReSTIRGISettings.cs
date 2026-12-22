@@ -18,7 +18,9 @@ namespace ReSTIRGI
         SurfaceDirectDiffuse,
         // Each pixel's temporal history: red for none, green at the history length. Dark blue without a surface.
         TemporalConfidence,
-        JacobianHeatmap
+        JacobianHeatmap,
+        // The denoiser's confidence from changes in reused light: white keeps history, black drops it.
+        LightChange
     }
 
     public enum ReSTIRGIMisWeights
@@ -81,6 +83,24 @@ namespace ReSTIRGI
         // pixels don't share history samples. A little more noise per frame, much less correlation between frames, which
         // the denoiser averages better.
         public BoolParameter permutationSampling = new(true);
+
+        // Rays traced from each dynamic light per frame. What they hit becomes candidates for the pixels, so light where
+        // the flashlight just landed is found at once. 0 turns it off.
+        public ClampedIntParameter lightTracedRays = new(4096, 0, 16384);
+
+        // Light-traced candidates each pixel offers next to its own ray (one visibility ray each).
+        public ClampedIntParameter lightCandidates = new(1, 0, 4);
+
+        // Pixels that just came into view (no temporal history) take this many times the candidates, of both kinds.
+        public ClampedIntParameter disocclusionBoost = new(4, 1, 16);
+
+        // Relights reused samples with this frame's dynamic lights, drops history where static lights changed or code
+        // invalidated it, and tells the denoiser. Off only to compare against.
+        public BoolParameter changeHandling = new(true);
+
+        // How fast the denoiser's history is dropped where reused light changed (a moving flashlight): its confidence is
+        // 1 minus this times the relative change. 0 never drops it.
+        public ClampedFloatParameter changeSensitivity = new(16.0f, 0.0f, 32.0f);
 
         // Converges the GI while the view, the scene, the lights and these settings stay the same: the reference that
         // measurements compare against. Not for play.

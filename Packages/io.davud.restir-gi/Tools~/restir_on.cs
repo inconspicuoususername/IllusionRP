@@ -28,8 +28,13 @@ foreach (var v in volumes)
             case "radius": s.spatialRadius.Override(float.Parse(kv[1], System.Globalization.CultureInfo.InvariantCulture)); break;
             case "weights": s.misWeights.Override((ReSTIRGI.ReSTIRGIMisWeights)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIMisWeights), kv[1])); break;
             case "permutation": s.permutationSampling.Override(kv[1] == "1"); break;
+            case "lightRays": s.lightTracedRays.Override(int.Parse(kv[1])); break;
+            case "lightCandidates": s.lightCandidates.Override(int.Parse(kv[1])); break;
+            case "boost": s.disocclusionBoost.Override(int.Parse(kv[1])); break;
+            case "change": s.changeHandling.Override(kv[1] == "1"); break;
+            case "sensitivity": s.changeSensitivity.Override(float.Parse(kv[1], System.Globalization.CultureInfo.InvariantCulture)); break;
         }
     }
-    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value} denoiser={s.denoiser.value} antiFirefly={s.antiFirefly.value} temporal={s.temporalReuse.value} history={s.historyLength.value} spatial={s.spatialSamples.value} radius={s.spatialRadius.value} weights={s.misWeights.value} permutation={s.permutationSampling.value}";
+    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value} denoiser={s.denoiser.value} antiFirefly={s.antiFirefly.value} temporal={s.temporalReuse.value} history={s.historyLength.value} spatial={s.spatialSamples.value} radius={s.spatialRadius.value} weights={s.misWeights.value} permutation={s.permutationSampling.value} change={s.changeHandling.value} sensitivity={s.changeSensitivity.value} lightRays={s.lightTracedRays.value} lightCandidates={s.lightCandidates.value} boost={s.disocclusionBoost.value}";
 }
 return "no global volume";

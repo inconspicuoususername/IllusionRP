@@ -127,6 +127,8 @@ begin = (ctx, list) =>
     n++;
     capture = null;
     int motionFrame = 0; // the turn frame rendered now, 0 outside the turn
+    // The reference held this frame, taken before the hold below moves on to the next one.
+    int heldRef = phase == 2 && refIndex < refs.Length ? refs[refIndex] : -1;
     if (phase == 0)
     {
         yaw = yaw0;
@@ -193,7 +195,7 @@ begin = (ctx, list) =>
     if (frozen && phase > 0) flashlight.transform.SetPositionAndRotation(lampPosition, lampRotation);
     if (!frozen && motionFrame > 0 && System.Array.IndexOf(refs, motionFrame) >= 0)
         recorded[motionFrame] = (lamp.transform.position, lamp.transform.rotation, lamp.intensity);
-    else if (!frozen && motionFrame == 0 && phase == 2 && refIndex < refs.Length && recorded.TryGetValue(refs[refIndex], out var rec))
+    else if (!frozen && motionFrame == 0 && heldRef >= 0 && recorded.TryGetValue(heldRef, out var rec))
     {
         flashlight.enabled = false;
         lamp.transform.SetPositionAndRotation(rec.position, rec.rotation);

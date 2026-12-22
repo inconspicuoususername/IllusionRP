@@ -70,5 +70,6 @@ def analyse(folder):
         name = key if isinstance(key, str) else (f"{key[0]}-{key[1] - 1}" if key[1] - key[0] > 1 and key[1] < 1e8 else (f"{key[0]}+" if key[1] > 1e8 else f"{key[0]}"))
         print(f"  {name:>8s} {n:8d} {rms(0):7.3f} {rms(1):7.3f} {rms(2):7.3f} {bias * 100:7.1f}")
 
-for folder in sys.argv[1:]:
-    analyse(folder)
+if __name__ == "__main__":
+    for folder in sys.argv[1:]:
+        analyse(folder)

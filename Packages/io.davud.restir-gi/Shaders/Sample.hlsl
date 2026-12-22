@@ -1,6 +1,7 @@
-// The initial sample of each pixel: one cosine-distributed path from the visible surface. At each hit, its emission plus
-// the direct light of every punctual light. Written as a reservoir for reuse (Temporal.hlsl, then Spatial.hlsl, which
-// shades), with the pixel's surface.
+// The initial sample of each pixel, resampled from candidates of two kinds: cosine-distributed paths from the visible
+// surface, and points the dynamic lights' rays reached (LightTrace.hlsl). Combined with the balance heuristic, so the
+// light-traced ones can't miss light the cosine paths would find, and the reverse. Written as a reservoir for reuse
+// (Temporal.hlsl, then Spatial.hlsl, which shades), with the pixel's surface.
 #ifndef RESTIR_GI_SAMPLE_INCLUDED
 #define RESTIR_GI_SAMPLE_INCLUDED
 
@@ -9,69 +10,29 @@
 #include "Packages/io.davud.restir-gi/Shaders/Common.hlsl"
 #include "Packages/io.davud.restir-gi/Shaders/Lights.hlsl"
 #include "Packages/io.davud.restir-gi/Shaders/Reservoir.hlsl"
+#include "Packages/io.davud.restir-gi/Shaders/Path.hlsl"
+#include "Packages/io.davud.restir-gi/Shaders/LightSamples.hlsl"
 
 // This frame's initial reservoirs (Reservoir.hlsl) and the pixels' surfaces.
 RWTexture2D<uint4> _ReSTIRGIInitialA;
 RWTexture2D<uint4> _ReSTIRGIInitialB;
+RWTexture2D<uint4> _ReSTIRGIInitialC;
 RWTexture2D<uint4> _ReSTIRGISurface;
+// For the disocclusion test, like the temporal pass.
+Texture2D<uint4> _ReSTIRGIPreviousSurface;
+Texture2D<float2> _ReSTIRGIMotion;
 
-struct ReSTIRGIHit
+// Whether the temporal pass will find history for this pixel (the same test, without the permutation).
+bool ReSTIRGIHasHistory(uint2 pixel, ReSTIRGIPixelSurface surface)
 {
-    float3 position;
-    // Facing the incoming ray.
-    float3 normal;
-    float3 faceNormal;
-    float3 albedo;
-    float3 emission;
-    float t;
-};
-
-// The first surface along a ray, shaded by its material. False on a miss or a surface without a material evaluator.
-bool ReSTIRGITrace(RayDesc ray, uint seed, out ReSTIRGIHit hit)
-{
-    hit = (ReSTIRGIHit)0;
-    IllusionPathPayload payload = PathTracingCreatePayload(PT_RAY_SCATTER, seed, 0.0, 0.0);
-    PathTracingInlineHit inlineHit;
-    if (!PathTracingInlineTraceHit(_ReSTIRGIScene, RAY_FLAG_NONE, PT_INSTANCE_SCENE, ray, payload, inlineHit))
+    const ReSTIRGIConstants c = _ReSTIRGIConstants[0];
+    if (c.temporalReuse == 0 || c.historyValid == 0)
         return false;
-    PathTracingInlineShadeHit(_ReSTIRGIScene, inlineHit, ray, payload);
-    if (payload.hitT == PT_NO_SURFACE_T)
+    const float2 motion = _ReSTIRGIMotion.Load(int3(pixel, 0));
+    const int2 previousPixel = int2(floor(float2(pixel) + 0.5 - motion * float2(c.size)));
+    if (any(previousPixel < 0) || any(previousPixel >= int2(c.size)))
         return false;
-    hit.t = inlineHit.t;
-    hit.position = ray.Origin + ray.Direction * inlineHit.t;
-    const float3 face = PathTracingUnpackNormal(payload.normalFace);
-    hit.faceNormal = dot(face, ray.Direction) < 0.0 ? face : -face;
-    const float3 shading = PathTracingUnpackNormal(payload.normalShading);
-    hit.normal = dot(shading, hit.faceNormal) < 0.0 ? -shading : shading;
-    hit.albedo = PathTracingUnpackHalf4(payload.diffuseOpacity).rgb;
-    hit.emission = PathTracingUnpackHalf4(payload.emissionMetallic).rgb;
-    return true;
-}
-
-// Light arriving along a ray, following up to maxBounces diffuse bounces. Hits are Lambertian for now. False when the
-// ray finds no surface.
-bool ReSTIRGITracePath(RayDesc ray, inout ReSTIRGIRandom random, out ReSTIRGIHit firstHit, out float3 radiance)
-{
-    const uint maxBounces = _ReSTIRGIConstants[0].maxBounces;
-    firstHit = (ReSTIRGIHit)0;
-    radiance = 0.0;
-    float3 throughput = 1.0;
-    for (uint bounce = 0; bounce < maxBounces; bounce++)
-    {
-        ReSTIRGIHit hit;
-        if (!ReSTIRGITrace(ray, random.state, hit))
-            break;
-        if (bounce == 0)
-            firstHit = hit;
-        radiance += throughput * (hit.emission + hit.albedo / RESTIR_GI_PI * ReSTIRGIDirectIrradiance(hit.position, hit.normal, hit.faceNormal));
-        // Cosine sampling of a Lambertian surface: the BRDF times the cosine over the density is the albedo.
-        throughput *= hit.albedo;
-        if (!any(throughput > 0.0))
-            break;
-        ray.Origin = ReSTIRGIOffsetRay(hit.position, hit.faceNormal);
-        ray.Direction = ReSTIRGISampleCosine(hit.normal, float2(ReSTIRGINextFloat(random), ReSTIRGINextFloat(random)));
-    }
-    return firstHit.t > 0.0;
+    return ReSTIRGISimilarSurface(surface, ReSTIRGIUnpackSurface(_ReSTIRGIPreviousSurface[previousPixel]), distance(surface.position, c.cameraPosition.xyz));
 }
 
 // ENTRY
@@ -88,27 +49,61 @@ void ReSTIRGISample(uint2 pixel)
     if (surface.valid)
     {
         ReSTIRGIRandom random = ReSTIRGIInitRandom(pixel, c.frame, 1);
-        RayDesc ray;
-        ray.Origin = ReSTIRGIRayOrigin(surface);
-        ray.Direction = ReSTIRGISampleCosine(surface.normal, float2(ReSTIRGINextFloat(random), ReSTIRGINextFloat(random)));
-        ray.TMin = 0.0;
-        ray.TMax = 1e4;
-        ReSTIRGIHit hit;
-        float3 radiance;
-        const float cosine = dot(surface.normal, ray.Direction);
-        if (ReSTIRGITracePath(ray, random, hit, radiance) && cosine > 0.0)
+        // Pixels without history (just came into view) take more candidates of both kinds.
+        const float boost = ReSTIRGIHasHistory(pixel, pixelSurface) ? 1.0 : float(c.disocclusionBoost);
+        const float cosineCount = boost;
+        const float lightCount = c.dynamicLightCount > 0 && c.lightSampleCount > 0 ? float(c.lightCandidates) * boost : 0.0;
+        ReSTIRGIResampler resampler = ReSTIRGIBeginResampling();
+
+        // Each candidate's weight is its target over the sum of every candidate's density for it (balance heuristic).
+        for (uint i = 0; i < uint(cosineCount); i++)
         {
-            reservoir.position = hit.position;
-            reservoir.normal = hit.faceNormal;
-            reservoir.radiance = radiance;
-            // One candidate: the weight is one over its density, cos / pi.
-            reservoir.weight = RESTIR_GI_PI / cosine;
+            RayDesc ray;
+            ray.Origin = ReSTIRGIRayOrigin(surface);
+            ray.Direction = ReSTIRGISampleCosine(surface.normal, float2(ReSTIRGINextFloat(random), ReSTIRGINextFloat(random)));
+            ray.TMin = 0.0;
+            ray.TMax = 1e4;
+            ReSTIRGIHit hit;
+            float3 radiance, live, staticLight;
+            const float cosine = dot(surface.normal, ray.Direction);
+            if (ReSTIRGITracePath(ray, random, hit, radiance, live, staticLight) && cosine > 0.0)
+            {
+                ReSTIRGIReservoir candidate = ReSTIRGIEmptyReservoir();
+                candidate.position = hit.position;
+                candidate.normal = hit.faceNormal;
+                candidate.shadingNormal = hit.normal;
+                candidate.albedo = hit.albedo;
+                candidate.radiance = radiance;
+                candidate.live = live;
+                candidate.staticLight = staticLight;
+                // It's the first hit along its ray, so it's visible.
+                const float target = ReSTIRGITarget(pixelSurface, candidate, false);
+                const float lightDensity = lightCount > 0.0 ? ReSTIRGILightCandidateDensity(pixelSurface, candidate, -1) : 0.0;
+                ReSTIRGIOffer(resampler, candidate, target, 1.0, 1.0 / (cosineCount * cosine / RESTIR_GI_PI + lightCount * lightDensity), random);
+            }
         }
+        for (uint j = 0; j < uint(lightCount); j++)
+        {
+            const uint light = min(uint(ReSTIRGINextFloat(random) * c.dynamicLightCount), c.dynamicLightCount - 1);
+            const uint index = min(uint(ReSTIRGINextFloat(random) * c.lightSampleCount), c.lightSampleCount - 1);
+            ReSTIRGIReservoir candidate = ReSTIRGILoadLightSample(light * c.lightSampleCount + index);
+            if (!(candidate.weight > 0.0))
+                continue;
+            const float target = ReSTIRGITarget(pixelSurface, candidate, true);
+            if (target <= 0.0)
+                continue;
+            const float cosine = dot(surface.normal, normalize(candidate.position - surface.position));
+            const float lightDensity = ReSTIRGILightCandidateDensity(pixelSurface, candidate, int(light));
+            candidate.count = 1.0;
+            ReSTIRGIOffer(resampler, candidate, target, 1.0, 1.0 / (cosineCount * cosine / RESTIR_GI_PI + lightCount * lightDensity), random);
+        }
+        reservoir = ReSTIRGIEndResampling(resampler, 1.0);
     }
-    uint4 a, b;
-    ReSTIRGIPackReservoir(reservoir, a, b);
+    uint4 a, b, rc;
+    ReSTIRGIPackReservoir(reservoir, a, b, rc);
     _ReSTIRGIInitialA[pixel] = a;
     _ReSTIRGIInitialB[pixel] = b;
+    _ReSTIRGIInitialC[pixel] = rc;
     _ReSTIRGISurface[pixel] = ReSTIRGIPackSurface(pixelSurface);
 }
 

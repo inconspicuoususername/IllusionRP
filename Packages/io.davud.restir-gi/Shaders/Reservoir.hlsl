@@ -15,17 +15,26 @@ struct ReSTIRGIReservoir
     float3 position;
     // Geometric normal at the sample, on the side its ray came from.
     float3 normal;
+    // Radiance leaving the sample toward the pixel. Includes live.
     float3 radiance;
     // Unbiased contribution weight: the sample's contribution is the integrand times this.
     float weight;
     // Confidence: how many initial samples it stands for.
     float count;
+    // The dynamic lights' direct light leaving the sample, re-evaluated every frame, and the static lights' direct
+    // light, re-evaluated when one of them changes. The rest (emission, further bounces) is cached. Both are computed
+    // from the shading normal and albedo as stored here.
+    float3 live;
+    float3 staticLight;
+    float3 shadingNormal;
+    float3 albedo;
 };
 
 ReSTIRGIReservoir ReSTIRGIEmptyReservoir()
 {
     ReSTIRGIReservoir r = (ReSTIRGIReservoir)0;
     r.normal = float3(0.0, 0.0, 1.0);
+    r.shadingNormal = float3(0.0, 0.0, 1.0);
     return r;
 }
 
@@ -54,22 +63,54 @@ float3 ReSTIRGIUnpackNormal(uint packed)
     return normalize(n);
 }
 
-// Two textures per reservoir: a = position and weight as float bits; b = radiance and count as halves, the normal.
-void ReSTIRGIPackReservoir(ReSTIRGIReservoir r, out uint4 a, out uint4 b)
+// Three textures per reservoir. a: position and weight as float bits; b: radiance and count as halves, the normal and
+// the shading normal; c: live and static light as halves, albedo as 8-bit unorm. Resampling only needs a and b.
+void ReSTIRGIPackReservoir(ReSTIRGIReservoir r, out uint4 a, out uint4 b, out uint4 c)
 {
     a = uint4(asuint(r.position), asuint(r.weight));
     b = uint4(f32tof16(r.radiance.r) | (f32tof16(r.radiance.g) << 16), f32tof16(r.radiance.b) | (f32tof16(r.count) << 16),
-        ReSTIRGIPackNormal(r.normal), 0);
+        ReSTIRGIPackNormal(r.normal), ReSTIRGIPackNormal(r.shadingNormal));
+    const uint3 albedo = uint3(round(saturate(r.albedo) * 255.0));
+    c = uint4(f32tof16(r.live.r) | (f32tof16(r.live.g) << 16), f32tof16(r.live.b) | (f32tof16(r.staticLight.r) << 16),
+        albedo.r | (albedo.g << 8) | (albedo.b << 16), f32tof16(r.staticLight.g) | (f32tof16(r.staticLight.b) << 16));
 }
 
 ReSTIRGIReservoir ReSTIRGIUnpackReservoir(uint4 a, uint4 b)
 {
-    ReSTIRGIReservoir r;
+    ReSTIRGIReservoir r = ReSTIRGIEmptyReservoir();
     r.position = asfloat(a.xyz);
     r.weight = asfloat(a.w);
     r.radiance = float3(f16tof32(b.x), f16tof32(b.x >> 16), f16tof32(b.y));
     r.count = f16tof32(b.y >> 16);
     r.normal = ReSTIRGIUnpackNormal(b.z);
+    r.shadingNormal = ReSTIRGIUnpackNormal(b.w);
+    return r;
+}
+
+ReSTIRGIReservoir ReSTIRGIUnpackReservoir(uint4 a, uint4 b, uint4 c)
+{
+    ReSTIRGIReservoir r = ReSTIRGIUnpackReservoir(a, b);
+    r.live = float3(f16tof32(c.x), f16tof32(c.x >> 16), f16tof32(c.y));
+    r.staticLight = float3(f16tof32(c.y >> 16), f16tof32(c.w), f16tof32(c.w >> 16));
+    r.albedo = float3(c.z & 0xFF, (c.z >> 8) & 0xFF, (c.z >> 16) & 0xFF) / 255.0;
+    return r;
+}
+
+// The sample with its static lights' part evaluated for this frame's static lights.
+ReSTIRGIReservoir ReSTIRGIReshadeStatic(ReSTIRGIReservoir r)
+{
+    const float3 staticLight = r.albedo / RESTIR_GI_PI * ReSTIRGIStaticIrradiance(r.position, r.shadingNormal, r.normal);
+    r.radiance = max(r.radiance - r.staticLight, 0.0) + staticLight;
+    r.staticLight = staticLight;
+    return r;
+}
+
+// The sample with its live part evaluated for this frame's dynamic lights, or last frame's.
+ReSTIRGIReservoir ReSTIRGIRelight(ReSTIRGIReservoir r, bool previous)
+{
+    const float3 live = r.albedo / RESTIR_GI_PI * ReSTIRGIDynamicIrradiance(r.position, r.shadingNormal, r.normal, previous);
+    r.radiance = max(r.radiance - r.live, 0.0) + live;
+    r.live = live;
     return r;
 }
 
@@ -106,13 +147,10 @@ float ReSTIRGILuminance(float3 c)
     return dot(c, float3(0.2126, 0.7152, 0.0722));
 }
 
-// Whether a sample point is visible from a surface point. Leaves from above the surface toward the sample's side. Tests
-// what the pixel's own rays hit (the scene mask, not the shadow mask the lights use), so a pixel always sees its own
-// samples; transmissive surfaces block, since a path ray stops at them.
-bool ReSTIRGIVisible(ReSTIRGIPixelSurface s, ReSTIRGIReservoir r)
+// Whether nothing is between two points, as the pixels' own rays see the scene (the scene mask, not the shadow mask the
+// lights use); transmissive surfaces block, since a path ray stops at them.
+bool ReSTIRGISegmentVisible(float3 origin, float3 target)
 {
-    const float3 origin = ReSTIRGIOffsetRay(s.position, s.normal);
-    const float3 target = ReSTIRGIOffsetRay(r.position, r.normal);
     const float3 offset = target - origin;
     const float distance = length(offset);
     if (distance <= 0.0)
@@ -132,6 +170,13 @@ bool ReSTIRGIVisible(ReSTIRGIPixelSurface s, ReSTIRGIReservoir r)
     if (PathTracingInlineTraceHit(_ReSTIRGIScene, flags, PT_INSTANCE_SCENE, ray, payload, hit))
         return false;
     return all(PathTracingUnpackHalf4(payload.diffuseOpacity).rgb >= 0.999);
+}
+
+// Whether a sample point is visible from a surface point. Leaves from above the surface toward the sample's side, so a
+// pixel always sees its own samples.
+bool ReSTIRGIVisible(ReSTIRGIPixelSurface s, ReSTIRGIReservoir r)
+{
+    return ReSTIRGISegmentVisible(ReSTIRGIOffsetRay(s.position, s.normal), ReSTIRGIOffsetRay(r.position, r.normal));
 }
 
 // The target function of a sample at a surface: the luminance of what it contributes, without the 1/pi. Zero below the

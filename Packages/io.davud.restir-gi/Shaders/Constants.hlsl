@@ -11,6 +11,7 @@
 #define RESTIR_GI_DEBUG_SURFACE_DIRECT_DIFFUSE 5
 #define RESTIR_GI_DEBUG_TEMPORAL_CONFIDENCE 6
 #define RESTIR_GI_DEBUG_JACOBIAN_HEATMAP 7
+#define RESTIR_GI_DEBUG_LIGHT_CHANGE 8
 
 #define RESTIR_GI_JACOBIAN_HEAT_MAX 2
 
@@ -48,7 +49,22 @@ struct ReSTIRGIConstants
     // Whether last frame's reservoirs and surfaces are usable.
     uint historyValid;
     uint2 size;
-    uint2 padding;
+    // Dynamic lights this frame and last frame.
+    uint dynamicLightCount;
+    uint previousDynamicLightCount;
+    // Static lights that changed this frame (two entries each: before and after), and invalidated boxes.
+    uint changedLightCount;
+    uint invalidationCount;
+    // How fast the denoiser's history drops with the change of reused light: confidence = 1 - this x change.
+    float changeSensitivity;
+    // Whether reused samples are relit and dropped on changes (ReSTIRGISettings.changeHandling).
+    uint changeHandling;
+    // Light-traced samples per dynamic light (LightTrace.hlsl), and how many of them each pixel offers as candidates.
+    uint lightSampleCount;
+    uint lightCandidates;
+    // Candidates of each kind a pixel without history takes, as a multiple.
+    uint disocclusionBoost;
+    uint padding;
 };
 
 #endif

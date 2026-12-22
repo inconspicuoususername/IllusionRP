@@ -4,6 +4,7 @@ using Illusion.Rendering.PathTracing;
 using UnityEngine;
 
 // Compiled by Tools/IllusionRP/Generate Inline Evaluators, with the scene's material evaluators in.
+[assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.LightTrace, "Packages/io.davud.restir-gi/Shaders/LightTrace.hlsl", "ReSTIRGILightTrace")]
 [assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.Sample, "Packages/io.davud.restir-gi/Shaders/Sample.hlsl", "ReSTIRGISample")]
 [assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.Temporal, "Packages/io.davud.restir-gi/Shaders/Temporal.hlsl", "ReSTIRGITemporal")]
 [assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.Spatial, "Packages/io.davud.restir-gi/Shaders/Spatial.hlsl", "ReSTIRGISpatial")]
@@ -17,6 +18,7 @@ namespace ReSTIRGI
         public const string Temporal = "ReSTIRGI.Temporal";
         public const string Spatial = "ReSTIRGI.Spatial";
         public const string HitDebug = "ReSTIRGI.HitDebug";
+        public const string LightTrace = "ReSTIRGI.LightTrace";
     }
 
 #if UNITY_EDITOR
