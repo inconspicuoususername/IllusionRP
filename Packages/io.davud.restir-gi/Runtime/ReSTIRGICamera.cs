@@ -17,6 +17,28 @@ namespace ReSTIRGI
         // What the lit shaders read, exposed.
         public RTHandle Output { get; private set; }
 
+        // Reservoirs (two textures each, see Shaders/Reservoir.hlsl) and the pixels' surfaces. Temporal reservoirs and
+        // surfaces have two copies, this frame's and last frame's, swapped every frame.
+        public RTHandle InitialA { get; private set; }
+        public RTHandle InitialB { get; private set; }
+        private readonly RTHandle[] _temporalA = new RTHandle[2];
+        private readonly RTHandle[] _temporalB = new RTHandle[2];
+        private readonly RTHandle[] _surface = new RTHandle[2];
+        private int _current;
+
+        public RTHandle TemporalA => _temporalA[_current];
+        public RTHandle TemporalB => _temporalB[_current];
+        public RTHandle Surface => _surface[_current];
+        public RTHandle PreviousA => _temporalA[1 - _current];
+        public RTHandle PreviousB => _temporalB[1 - _current];
+        public RTHandle PreviousSurface => _surface[1 - _current];
+
+        // Whether last frame's temporal reservoirs and surfaces hold this camera's last frame.
+        public bool HistoryValid { get; set; }
+
+        // Makes this frame's history last frame's.
+        public void SwapHistory() => _current = 1 - _current;
+
         // The denoiser's inputs and output, while it runs.
         public RTHandle ViewZ { get; private set; }
         public RTHandle NormalRoughness { get; private set; }
@@ -50,6 +72,15 @@ namespace ReSTIRGI
             Radiance = Allocate(width, height, "ReSTIRGIRadiance");
             Accumulation = Allocate(width, height, "ReSTIRGIAccumulation");
             Output = Allocate(width, height, "ReSTIRGIOutput");
+            InitialA = Allocate(width, height, "ReSTIRGIInitialA", GraphicsFormat.R32G32B32A32_UInt);
+            InitialB = Allocate(width, height, "ReSTIRGIInitialB", GraphicsFormat.R32G32B32A32_UInt);
+            for (int i = 0; i < 2; i++)
+            {
+                _temporalA[i] = Allocate(width, height, "ReSTIRGITemporalA" + i, GraphicsFormat.R32G32B32A32_UInt);
+                _temporalB[i] = Allocate(width, height, "ReSTIRGITemporalB" + i, GraphicsFormat.R32G32B32A32_UInt);
+                _surface[i] = Allocate(width, height, "ReSTIRGISurface" + i, GraphicsFormat.R32G32B32A32_UInt);
+            }
+            HistoryValid = false;
             AccumulatedFrames = 0;
         }
 
@@ -126,6 +157,17 @@ namespace ReSTIRGI
             Accumulation?.Release();
             Output?.Release();
             Radiance = Accumulation = Output = null;
+            InitialA?.Release();
+            InitialB?.Release();
+            InitialA = InitialB = null;
+            for (int i = 0; i < 2; i++)
+            {
+                _temporalA[i]?.Release();
+                _temporalB[i]?.Release();
+                _surface[i]?.Release();
+                _temporalA[i] = _temporalB[i] = _surface[i] = null;
+            }
+            HistoryValid = false;
             ReleaseDenoiserTargets();
             EnsureCaptureTargets(false);
         }

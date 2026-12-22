@@ -1,5 +1,5 @@
-// Traces ReSTIR GI's paths and publishes the indirect diffuse the lit shaders read. With a debug view on, it traces the hit
-// debug program instead and the indirect diffuse is black.
+// Runs ReSTIR GI's programs (initial samples, temporal reuse, spatial reuse and shading) and publishes the indirect diffuse
+// the lit shaders read. With a hit debug view on, it traces the hit debug program instead and the indirect diffuse is black.
 using System;
 using System.Runtime.InteropServices;
 using Illusion.Rendering;
@@ -16,7 +16,7 @@ namespace ReSTIRGI
     [StructLayout(LayoutKind.Sequential)]
     internal struct ReSTIRGIConstants
     {
-        public const int Stride = 144;
+        public const int Stride = 176;
 
         // From pixel coordinates and device depth to a camera-relative world position.
         public Matrix4x4 TexelToWorld;
@@ -32,7 +32,15 @@ namespace ReSTIRGI
         // xyz: the camera's forward axis; w: the denoising range.
         public Vector4 CameraForwardRange;
         public uint Denoise;
-        public uint Padding0, Padding1, Padding2;
+        public uint TemporalReuse;
+        public uint SpatialSamples;
+        public float SpatialRadius;
+        public uint HistoryLength;
+        public uint MisWeights;
+        public uint Permutation;
+        public uint HistoryValid;
+        public uint Width, Height;
+        public uint Padding0, Padding1;
     }
 
     internal sealed class ReSTIRGITracePass : ScriptableRenderPass, IDisposable
@@ -44,6 +52,8 @@ namespace ReSTIRGI
         private readonly IllusionRendererData _rendererData;
         private readonly ReSTIRGILighting _lighting;
         private readonly PathTracingInlineDispatcher _sample = new();
+        private readonly PathTracingInlineDispatcher _temporal = new();
+        private readonly PathTracingInlineDispatcher _spatial = new();
         private readonly PathTracingInlineDispatcher _hitDebug = new();
         private readonly GraphicsBuffer _constants = new(GraphicsBuffer.Target.Structured, 1, ReSTIRGIConstants.Stride) { name = "ReSTIRGIConstants" };
         private readonly ReSTIRGIConstants[] _constantsUpload = new ReSTIRGIConstants[1];
@@ -57,8 +67,11 @@ namespace ReSTIRGI
         {
             internal PathTracingWorld World;
             internal ReSTIRGILights Lights;
-            internal PathTracingInlineDispatcher Dispatch;
-            internal bool Debug;
+            internal PathTracingInlineDispatcher Sample;
+            internal PathTracingInlineDispatcher Temporal;
+            internal PathTracingInlineDispatcher Spatial;
+            internal PathTracingInlineDispatcher HitDebug;
+            internal bool HitView;
             internal bool Denoise;
             internal GraphicsBuffer Constants;
             internal ReSTIRGIConstants[] ConstantsUpload;
@@ -70,6 +83,14 @@ namespace ReSTIRGI
             internal TextureHandle Accumulation;
             internal TextureHandle Output;
             internal TextureHandle DebugOutput;
+            internal TextureHandle InitialA;
+            internal TextureHandle InitialB;
+            internal TextureHandle TemporalA;
+            internal TextureHandle TemporalB;
+            internal TextureHandle Surface;
+            internal TextureHandle PreviousA;
+            internal TextureHandle PreviousB;
+            internal TextureHandle PreviousSurface;
             internal TextureHandle ViewZ;
             internal TextureHandle NormalRoughness;
             internal TextureHandle MotionVectors;
@@ -114,9 +135,8 @@ namespace ReSTIRGI
             var camera = cameraData.camera;
             var settings = VolumeManager.instance.stack.GetComponent<ReSTIRGISettings>();
             bool debug = settings.debugView.value != ReSTIRGIDebugView.None;
-            var dispatch = debug ? _hitDebug : _sample;
-            if (_rendererData.DepthPyramidRT == null || !resourceData.cameraNormalsTexture.IsValid()
-                || !Prepare(camera, dispatch, debug ? ReSTIRGIPrograms.HitDebug : ReSTIRGIPrograms.Sample, out var world))
+            bool hitView = IsHitView(settings.debugView.value);
+            if (_rendererData.DepthPyramidRT == null || !resourceData.cameraNormalsTexture.IsValid() || !Prepare(camera, hitView, out var world))
             {
                 _rendererData.SampleRayTracedIndirectDiffuse = false;
                 return;
@@ -128,13 +148,17 @@ namespace ReSTIRGI
             lights.Collect();
             var state = _lighting.GetCamera(camera);
             state.EnsureTargets(width, height);
-            bool accumulate = settings.accumulate.value && !debug;
-            bool denoise = !debug && !accumulate && settings.denoiser.value != ReSTIRGIDenoiser.None && _lighting.Denoiser is { IsAvailable: true } && _composite;
+            bool accumulate = settings.accumulate.value && !hitView;
+            bool denoise = !hitView && !accumulate && settings.denoiser.value != ReSTIRGIDenoiser.None && _lighting.Denoiser is { IsAvailable: true } && _composite;
             state.EnsureDenoiserTargets(denoise);
             state.EnsureCaptureTargets(ReSTIRGILighting.Capture);
             int accumulated = state.Accumulate(accumulate,
                 HashCode.Combine(camera.worldToCameraMatrix, camera.nonJitteredProjectionMatrix, width, height), lights.Hash,
-                settings.bounces.value, world.Scene.TransformsChanged);
+                HashCode.Combine(settings.bounces.value, settings.temporalReuse.value, settings.historyLength.value, settings.spatialSamples.value,
+                    settings.spatialRadius.value, settings.misWeights.value, settings.permutationSampling.value), world.Scene.TransformsChanged);
+            // The hit views skip the pipeline, so the history goes stale.
+            if (hitView)
+                state.HistoryValid = false;
             Vector3 forward = camera.transform.forward;
             _constantsUpload[0] = new ReSTIRGIConstants
             {
@@ -149,7 +173,16 @@ namespace ReSTIRGI
                 AccumulatedFrames = (uint)accumulated,
                 Accumulate = accumulate ? 1u : 0u,
                 CameraForwardRange = new Vector4(forward.x, forward.y, forward.z, camera.farClipPlane),
-                Denoise = denoise ? 1u : 0u
+                Denoise = denoise ? 1u : 0u,
+                TemporalReuse = settings.temporalReuse.value ? 1u : 0u,
+                SpatialSamples = (uint)settings.spatialSamples.value,
+                SpatialRadius = settings.spatialRadius.value,
+                HistoryLength = (uint)settings.historyLength.value,
+                MisWeights = (uint)settings.misWeights.value,
+                Permutation = settings.permutationSampling.value ? 1u : 0u,
+                HistoryValid = state.HistoryValid ? 1u : 0u,
+                Width = (uint)width,
+                Height = (uint)height
             };
             bool screenMotion = resourceData.motionVectorColor.IsValid();
             var exposure = renderGraph.ImportTexture(_rendererData.GetExposureTexture());
@@ -160,8 +193,11 @@ namespace ReSTIRGI
             {
                 passData.World = world;
                 passData.Lights = lights;
-                passData.Dispatch = dispatch;
-                passData.Debug = debug;
+                passData.Sample = _sample;
+                passData.Temporal = _temporal;
+                passData.Spatial = _spatial;
+                passData.HitDebug = _hitDebug;
+                passData.HitView = hitView;
                 passData.Denoise = denoise;
                 passData.Constants = _constants;
                 passData.ConstantsUpload = _constantsUpload;
@@ -182,6 +218,25 @@ namespace ReSTIRGI
                 builder.UseTexture(passData.Radiance, AccessFlags.Write);
                 builder.UseTexture(passData.Accumulation, AccessFlags.ReadWrite);
                 builder.UseTexture(passData.Output, AccessFlags.Write);
+                if (!hitView)
+                {
+                    passData.InitialA = renderGraph.ImportTexture(state.InitialA);
+                    passData.InitialB = renderGraph.ImportTexture(state.InitialB);
+                    passData.TemporalA = renderGraph.ImportTexture(state.TemporalA);
+                    passData.TemporalB = renderGraph.ImportTexture(state.TemporalB);
+                    passData.Surface = renderGraph.ImportTexture(state.Surface);
+                    passData.PreviousA = renderGraph.ImportTexture(state.PreviousA);
+                    passData.PreviousB = renderGraph.ImportTexture(state.PreviousB);
+                    passData.PreviousSurface = renderGraph.ImportTexture(state.PreviousSurface);
+                    builder.UseTexture(passData.InitialA, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.InitialB, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.TemporalA, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.TemporalB, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.Surface, AccessFlags.ReadWrite);
+                    builder.UseTexture(passData.PreviousA);
+                    builder.UseTexture(passData.PreviousB);
+                    builder.UseTexture(passData.PreviousSurface);
+                }
                 if (denoise)
                 {
                     passData.ViewZ = renderGraph.ImportTexture(state.ViewZ);
@@ -206,11 +261,17 @@ namespace ReSTIRGI
                         name = "_ReSTIRGIDebugOutput"
                     });
                     builder.UseTexture(passData.DebugOutput, AccessFlags.Write);
-                    indirectDiffuse = renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
+                    if (hitView)
+                        indirectDiffuse = renderGraph.ImportTexture(_rendererData.GetBlackTextureRT());
                 }
                 builder.AllowPassCulling(false);
                 builder.AllowGlobalStateModification(true);
                 builder.SetRenderFunc(static (PassData data, UnsafeGraphContext context) => Trace(CommandBufferHelpers.GetNativeCommandBuffer(context.cmd), data));
+            }
+            if (!hitView)
+            {
+                state.HistoryValid = true;
+                state.SwapHistory();
             }
 
             if (denoise)
@@ -254,7 +315,53 @@ namespace ReSTIRGI
                 cmd.SetRenderTarget(data.Confidence);
                 cmd.ClearRenderTarget(false, true, Color.white);
             }
-            var target = data.Dispatch.Target;
+            if (data.HitView)
+            {
+                var hit = BindCommon(cmd, data, data.HitDebug);
+                hit.SetTexture(cmd, ShaderIDs._ReSTIRGIDebugOutput, data.DebugOutput);
+                data.HitDebug.Dispatch(cmd, data.Width, data.Height);
+                return;
+            }
+
+            var sample = BindCommon(cmd, data, data.Sample);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialA, data.InitialA);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialB, data.InitialB);
+            sample.SetTexture(cmd, ShaderIDs._ReSTIRGISurface, data.Surface);
+            data.Sample.Dispatch(cmd, data.Width, data.Height);
+
+            var temporal = BindCommon(cmd, data, data.Temporal);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialA, data.InitialA);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIInitialB, data.InitialB);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGISurface, data.Surface);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousA, data.PreviousA);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousB, data.PreviousB);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIPreviousSurface, data.PreviousSurface);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGIMotion, data.Motion);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalA, data.TemporalA);
+            temporal.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalB, data.TemporalB);
+            data.Temporal.Dispatch(cmd, data.Width, data.Height);
+
+            var spatial = BindCommon(cmd, data, data.Spatial);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalA, data.TemporalA);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGITemporalB, data.TemporalB);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGISurface, data.Surface);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIRadiance, data.Radiance);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIAccumulation, data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIOutput, data.Output);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIMotion, data.Motion);
+            // Unused without a debug view or the denoiser, but every binding needs a texture.
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIDebugOutput, data.DebugOutput.IsValid() ? data.DebugOutput : data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIViewZ, data.Denoise ? data.ViewZ : data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGINormalRoughness, data.Denoise ? data.NormalRoughness : data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIMotionVectors, data.Denoise ? data.MotionVectors : data.Accumulation);
+            spatial.SetTexture(cmd, ShaderIDs._ReSTIRGIDenoiserInput, data.Denoise ? data.DenoiserInput : data.Accumulation);
+            data.Spatial.Dispatch(cmd, data.Width, data.Height);
+        }
+
+        // What every program reads: the scene, constants, depth, normals, lights and exposure.
+        private static PathTracingShaderTarget BindCommon(CommandBuffer cmd, PassData data, PathTracingInlineDispatcher dispatch)
+        {
+            var target = dispatch.Target;
             data.World.BindInline(cmd, target);
             target.SetAccelerationStructure(cmd, ShaderIDs._ReSTIRGIScene, data.World.Scene.AccelerationStructure);
             target.SetBuffer(cmd, ShaderIDs._ReSTIRGIConstants, data.Constants);
@@ -263,21 +370,7 @@ namespace ReSTIRGI
             target.SetBuffer(cmd, ShaderIDs._ReSTIRGILights, data.Lights.Buffer);
             target.SetTexture(cmd, ShaderIDs._ReSTIRGICookies, data.Lights.Cookies);
             target.SetTexture(cmd, ShaderIDs._ReSTIRGIExposure, data.Exposure);
-            if (data.Debug)
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIDebugOutput, data.DebugOutput);
-            else
-            {
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIRadiance, data.Radiance);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIAccumulation, data.Accumulation);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIOutput, data.Output);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIMotion, data.Motion);
-                // Unused without the denoiser, but every binding needs a texture.
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIViewZ, data.Denoise ? data.ViewZ : data.Accumulation);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGINormalRoughness, data.Denoise ? data.NormalRoughness : data.Accumulation);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIMotionVectors, data.Denoise ? data.MotionVectors : data.Accumulation);
-                target.SetTexture(cmd, ShaderIDs._ReSTIRGIDenoiserInput, data.Denoise ? data.DenoiserInput : data.Accumulation);
-            }
-            data.Dispatch.Dispatch(cmd, data.Width, data.Height);
+            return target;
         }
 
         private void RecordComposite(RenderGraph renderGraph, TextureHandle denoised, TextureHandle exposure, TextureHandle output, int width, int height)
@@ -326,20 +419,20 @@ namespace ReSTIRGI
             builder.SetRenderFunc(static (CopyPassData data, UnsafeGraphContext context) => { });
         }
 
-        // Updates the ray tracing scene and readies a program. False while it isn't generated or still builds.
-        private bool Prepare(Camera camera, PathTracingInlineDispatcher dispatch, string programName, out PathTracingWorld world)
+        private static bool IsHitView(ReSTIRGIDebugView view) => view is >= ReSTIRGIDebugView.HitAlbedo and <= ReSTIRGIDebugView.SurfaceDirectDiffuse;
+
+        // Updates the ray tracing scene and readies the programs this frame runs. False while one isn't generated or still builds.
+        private bool Prepare(Camera camera, bool hitView, out PathTracingWorld world)
         {
             world = _lighting.UpdateScene(camera);
             try
             {
-                var program = PathTracingInlineRegistry.Instance ? PathTracingInlineRegistry.Instance.Find(programName) : null;
-                if (program == null)
-                    throw new InvalidOperationException($"its program {programName} isn't generated: run Tools/IllusionRP/Generate Inline Evaluators.");
-                dispatch.SetProgram(program);
                 world.UpdateInline();
                 if (!world.Inline.IsReady)
                     throw new InvalidOperationException("the inline scene records are unavailable.");
-                bool ready = dispatch.Prepare() == PathTracingInlineReadiness.Ready;
+                bool ready = hitView
+                    ? Prepare(_hitDebug, ReSTIRGIPrograms.HitDebug)
+                    : Prepare(_sample, ReSTIRGIPrograms.Sample) & Prepare(_temporal, ReSTIRGIPrograms.Temporal) & Prepare(_spatial, ReSTIRGIPrograms.Spatial);
                 _failure = null;
                 return ready;
             }
@@ -349,6 +442,15 @@ namespace ReSTIRGI
                     Debug.LogError("ReSTIR GI is off because " + (_failure = e.Message));
                 return false;
             }
+        }
+
+        private static bool Prepare(PathTracingInlineDispatcher dispatch, string programName)
+        {
+            var program = PathTracingInlineRegistry.Instance ? PathTracingInlineRegistry.Instance.Find(programName) : null;
+            if (program == null)
+                throw new InvalidOperationException($"its program {programName} isn't generated: run Tools/IllusionRP/Generate Inline Evaluators.");
+            dispatch.SetProgram(program);
+            return dispatch.Prepare() == PathTracingInlineReadiness.Ready;
         }
 
         // Pixel coordinates (centres at +0.5) and device depth to a world position relative to the camera, through the projection the
@@ -379,6 +481,8 @@ namespace ReSTIRGI
         public void Dispose()
         {
             _sample.Dispose();
+            _temporal.Dispose();
+            _spatial.Dispose();
             _hitDebug.Dispose();
             _constants.Dispose();
         }
@@ -403,6 +507,14 @@ namespace ReSTIRGI
             public static readonly int _ReSTIRGIMotionVectors = Shader.PropertyToID("_ReSTIRGIMotionVectors");
             public static readonly int _ReSTIRGIDenoiserInput = Shader.PropertyToID("_ReSTIRGIDenoiserInput");
             public static readonly int _ReSTIRGIDenoised = Shader.PropertyToID("_ReSTIRGIDenoised");
+            public static readonly int _ReSTIRGIInitialA = Shader.PropertyToID("_ReSTIRGIInitialA");
+            public static readonly int _ReSTIRGIInitialB = Shader.PropertyToID("_ReSTIRGIInitialB");
+            public static readonly int _ReSTIRGITemporalA = Shader.PropertyToID("_ReSTIRGITemporalA");
+            public static readonly int _ReSTIRGITemporalB = Shader.PropertyToID("_ReSTIRGITemporalB");
+            public static readonly int _ReSTIRGISurface = Shader.PropertyToID("_ReSTIRGISurface");
+            public static readonly int _ReSTIRGIPreviousA = Shader.PropertyToID("_ReSTIRGIPreviousA");
+            public static readonly int _ReSTIRGIPreviousB = Shader.PropertyToID("_ReSTIRGIPreviousB");
+            public static readonly int _ReSTIRGIPreviousSurface = Shader.PropertyToID("_ReSTIRGIPreviousSurface");
             public static readonly int _ReSTIRGISize = Shader.PropertyToID("_ReSTIRGISize");
         }
     }

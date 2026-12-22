@@ -19,8 +19,14 @@ foreach (var v in UnityEngine.Object.FindObjectsByType<UnityEngine.Rendering.Vol
             case "bounces": s.bounces.Override(int.Parse(kv[1])); break;
             case "denoiser": s.denoiser.Override((ReSTIRGI.ReSTIRGIDenoiser)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIDenoiser), kv[1])); break;
             case "antiFirefly": s.antiFirefly.Override(kv[1] == "1"); break;
+            case "temporal": s.temporalReuse.Override(kv[1] == "1"); break;
+            case "history": s.historyLength.Override(int.Parse(kv[1])); break;
+            case "spatial": s.spatialSamples.Override(int.Parse(kv[1])); break;
+            case "radius": s.spatialRadius.Override(float.Parse(kv[1], System.Globalization.CultureInfo.InvariantCulture)); break;
+            case "weights": s.misWeights.Override((ReSTIRGI.ReSTIRGIMisWeights)System.Enum.Parse(typeof(ReSTIRGI.ReSTIRGIMisWeights), kv[1])); break;
+            case "permutation": s.permutationSampling.Override(kv[1] == "1"); break;
         }
     }
-    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value} denoiser={s.denoiser.value} antiFirefly={s.antiFirefly.value}";
+    return $"{v.name}: enable={s.enable.value} view={s.debugView.value} accumulate={s.accumulate.value} bounces={s.bounces.value} denoiser={s.denoiser.value} antiFirefly={s.antiFirefly.value} temporal={s.temporalReuse.value} history={s.historyLength.value} spatial={s.spatialSamples.value} radius={s.spatialRadius.value} weights={s.misWeights.value} permutation={s.permutationSampling.value}";
 }
 return "no global volume";

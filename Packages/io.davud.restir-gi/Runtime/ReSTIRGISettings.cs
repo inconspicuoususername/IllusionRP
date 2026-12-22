@@ -15,7 +15,23 @@ namespace ReSTIRGI
         HitEmission,
         // The direct diffuse light leaving the visible surface as ReSTIR GI evaluates it at hits, exposed: comparable
         // with raster lighting before tonemapping.
-        SurfaceDirectDiffuse
+        SurfaceDirectDiffuse,
+        // Each pixel's temporal history: red for none, green at the history length. Dark blue without a surface.
+        TemporalConfidence
+    }
+
+    public enum ReSTIRGIMisWeights
+    {
+        // Unbiased. Costs two visibility rays per reused reservoir.
+        Pairwise,
+        // Weights by confidence alone: one visibility ray per reused reservoir, biased where neighbours see differently.
+        Constant
+    }
+
+    [Serializable]
+    public sealed class ReSTIRGIMisWeightsParameter : VolumeParameter<ReSTIRGIMisWeights>
+    {
+        public ReSTIRGIMisWeightsParameter(ReSTIRGIMisWeights value, bool overrideState = false) : base(value, overrideState) { }
     }
 
     public enum ReSTIRGIDenoiser
@@ -45,6 +61,25 @@ namespace ReSTIRGI
 
         // Surfaces a path visits after the visible one. 1 is a single bounce of light.
         public ClampedIntParameter bounces = new(1, 1, 8);
+
+        // Reuse of last frame's samples at the same surface.
+        public BoolParameter temporalReuse = new(true);
+
+        // How much of last frame's samples count against a new one, in initial samples. Longer is less noisy and slower
+        // to follow changes in lighting.
+        public ClampedIntParameter historyLength = new(20, 1, 64);
+
+        // Neighbouring pixels whose samples each pixel reuses, and how far away they're picked, in pixels.
+        public ClampedIntParameter spatialSamples = new(2, 0, 8);
+        public ClampedFloatParameter spatialRadius = new(16.0f, 1.0f, 64.0f);
+
+        // How reused samples are weighted against each other.
+        public ReSTIRGIMisWeightsParameter misWeights = new(ReSTIRGIMisWeights.Pairwise);
+
+        // Temporal reuse reads a shuffled neighbour of the reprojected pixel (Wyman and Panteleev 2023), so neighbouring
+        // pixels don't share history samples. A little more noise per frame, much less correlation between frames, which
+        // the denoiser averages better.
+        public BoolParameter permutationSampling = new(true);
 
         // Converges the GI while the view, the scene, the lights and these settings stay the same: the reference that
         // measurements compare against. Not for play.

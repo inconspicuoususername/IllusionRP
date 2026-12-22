@@ -10,6 +10,8 @@ Unity ignores this folder (`Tools~`).
 - `readback.cs`: writes a per-camera texture (Radiance, Accumulation, Output) to a float32 file for the Python scripts.
 - `snapshot.cs`: restarts the accumulation and writes it at exactly N frames (for noise against a reference).
 - `denoised.cs`: writes the denoised GI (before exposure) to a float32 file.
+- `sweep.cs`: a list of accumulations, one per settings string, each after 120 frames for the history to settle.
+- `bias.py`: mean, per-block mean and relative RMS of accumulations against a reference (bias and noise of a mode).
 - `editor.sh`: start or kill the editor by PID, bounded. Ask before killing it.
 - `noise.py`: blotch metric for game view captures (band-pass luminance energy on flat pixels).
 - `diff.py`: error of a frame in motion against the converged frame at the same pose (blotch, grain, lag).

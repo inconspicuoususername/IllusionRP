@@ -23,7 +23,20 @@ struct ReSTIRGIConstants
     float4 cameraForwardRange;
     // Whether to write the denoiser's inputs.
     uint denoise;
-    uint3 padding;
+    // Reuse: whether temporal reuse runs, spatial neighbours per pixel and their radius in pixels.
+    uint temporalReuse;
+    uint spatialSamples;
+    float spatialRadius;
+    // Confidence cap of the temporal history, in initial samples.
+    uint historyLength;
+    // RESTIR_GI_WEIGHTS_*.
+    uint misWeights;
+    // Whether temporal reuse reads a permuted neighbour of the reprojected pixel instead of the pixel itself.
+    uint permutation;
+    // Whether last frame's reservoirs and surfaces are usable.
+    uint historyValid;
+    uint2 size;
+    uint2 padding;
 };
 
 StructuredBuffer<ReSTIRGIConstants> _ReSTIRGIConstants;

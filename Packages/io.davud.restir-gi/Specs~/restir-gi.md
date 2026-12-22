@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Living, phase 1 (sampling without reuse, RELAX) |
+| Status | Living, phase 2 (reuse) |
 | Date | 2026-12-22 |
 | Plan | `Docs/rtgi-rework.md` in KIY (phases, measurements) |
 | Related | IllusionRP specs: Ray Traced Global Illumination (external implementation), Inline Ray Tracing (declared programs), Ray Tracing Scene |
@@ -25,6 +25,8 @@ now; the plan and the numbers live in the KIY doc.
   (`IllusionPathPayload`).
 - **Output.** `_IndirectDiffuseTexture`, read by the lit shaders.
 - **Regeneration** must happen outside play mode: programs regenerated during play write nothing until it restarts.
+- The generator gives a resource name one register across all programs, so a texture written by one program and read
+  by another is declared `RWTexture2D` in both.
 - All IllusionRP types it uses are internal to IllusionRP (`InternalsVisibleTo("ReSTIRGI")`).
 
 ## Inputs
@@ -47,13 +49,44 @@ now; the plan and the numbers live in the KIY doc.
   the outer cone. Shadow rays use the shadow instance mask and pass through transmissive surfaces with their tint.
 - Hits are Lambertian: no specular lobe at the hit yet. `bounces` sets how many surfaces a path visits (1 by default);
   later bounces are cosine sampled with the albedo as throughput.
-- No reuse yet.
+
+## Reuse (GRIS)
+
+Three programs per frame: `Sample` (one initial sample per pixel), `Temporal`, `Spatial` (which also shades).
+
+- **Sample.** The path's first hit (x2), its geometric normal facing the ray, and the radiance leaving it toward the
+  pixel. Hits are Lambertian, so that radiance is the same toward any pixel, and a sample moves between pixels by
+  reconnecting to x2 (the reconnection shift) with the solid-angle Jacobian
+  `(cos at x2 toward the new pixel / d_new^2) / (cos toward the old / d_old^2)`. Misses are empty reservoirs (the
+  environment isn't evaluated yet).
+- **Reservoir** (`Shaders/Reservoir.hlsl`): sample, unbiased contribution weight W, confidence M. Packed into two
+  RGBA32_UInt textures; each pixel's surface (position, normal) into a third, kept for next frame.
+- **Target function** at a pixel: luminance of the radiance times the cosine at the pixel, times visibility. Visibility
+  is part of it so that a pixel's reservoir always holds a sample it can see: the shading needs no extra shadow ray,
+  and the MIS weights see where a neighbour can't produce a sample. A pixel's own sample (traced from it, or tested
+  when it was resampled) isn't traced again. Visibility rays test the scene mask, like the path rays: the shadow mask
+  includes shadow-only casters the path rays go through, and testing those broke this assumption (fireflies and a dark
+  wedge where a shadow-only cube sits).
+- **Temporal** (`temporalReuse`): last frame's temporal reservoir at the reprojected pixel (URP motion vectors),
+  when its surface is close to the same plane and faces the same way. Its confidence is capped at `historyLength`.
+  Only this pass's output becomes history (the spatial output never does). `permutationSampling` reads a pixel of a
+  per-frame permutation of 4x4 tiles instead (Wyman and Panteleev 2023).
+- **Spatial** (`spatialSamples`, `spatialRadius`): neighbours' temporal reservoirs, picked at random in a disk and
+  kept when their surface passes the same test. The choice depends only on surfaces, not samples.
+- **MIS weights** (`misWeights`):
+  - Pairwise (default): generalised to confidences. Each neighbour i shares `(c_i + c_c / k) / total` of the weight with
+    the canonical (confidence `c_c / k`), split by the balance heuristic. Weights sum to one, so it's unbiased. Two
+    visibility rays per neighbour (neighbour's sample at the pixel, the pixel's sample at the neighbour).
+  - Constant: confidence over total. One visibility ray per neighbour; biased where neighbours see differently.
+- **Shading:** radiance times cosine over pi times W, for the selected sample.
+- Lighting changes aren't handled yet (phase 3): reused samples keep the radiance they were found with, for up to
+  `historyLength` frames.
 
 ## Denoising
 
 - NRD RELAX (diffuse) through IllusionRP's denoiser backend (`IRayTracedGIDenoiser`), per camera. Off while
   accumulating or showing a debug view.
-- The sampling program writes the guides: view-space z (beyond the denoising range, the far plane, where there's no
+- The spatial program writes the guides: view-space z (beyond the denoising range, the far plane, where there's no
   surface), normal with roughness 1, URP's motion vectors, and the estimate packed with its first hit distance.
 - Confidence is all ones (no change signal yet). RELAX's anti-firefly is off by default (`antiFirefly`): the rare
   bright samples carry real light, and it removed about a third of it.
@@ -66,8 +99,10 @@ now; the plan and the numbers live in the KIY doc.
 - With `accumulate` on, `Output` is the running mean, restarted when the view, projection, lights, bounces or scene
   transforms change. The camera records what last restarted it. This is the reference for measurements.
 - Debug views (volume): the hit's diffuse colour, shading normal, distance and emission, and the direct diffuse light
-  leaving the visible surface as the hits evaluate it (its albedo from a camera ray), exposed, to compare with raster. Drawn over the final image. While one is shown, indirect diffuse is
-  black. Misses show dark blue, hits on geometry without a material evaluator magenta.
+  leaving the visible surface as the hits evaluate it (its albedo from a camera ray), exposed, to compare with raster.
+  Drawn over the final image. While one of these is shown, indirect diffuse is black and the reservoir history is
+  dropped. Misses show dark blue, hits on geometry without a material evaluator magenta.
+- `TemporalConfidence`: each pixel's temporal history, red for none, green at `historyLength`, from the normal pipeline.
 
 ## Files
 
@@ -83,6 +118,8 @@ now; the plan and the numbers live in the KIY doc.
 - `Runtime/Resources/ReSTIRGIComposite.compute`: denoiser output to the lit shaders' input.
 - `Shaders/Common.hlsl`: constants, surface reconstruction, random numbers, sampling.
 - `Shaders/Lights.hlsl`: light evaluation and shadow rays.
-- `Shaders/Sample.hlsl`: the GI estimate.
+- `Shaders/Reservoir.hlsl`: reservoirs, the reconnection shift, target function, MIS weights.
+- `Shaders/Sample.hlsl`: the initial samples.
+- `Shaders/Temporal.hlsl`, `Shaders/Spatial.hlsl`: reuse; the spatial program also shades and writes the outputs.
 - `Shaders/HitDebug.hlsl`: the debug view program.
 - `Tools~/`: measurement scripts (see its README).
