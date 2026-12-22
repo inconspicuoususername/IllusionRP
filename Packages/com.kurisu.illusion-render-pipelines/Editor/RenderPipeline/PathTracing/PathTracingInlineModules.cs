@@ -48,15 +48,24 @@ namespace Illusion.Rendering.Editor
             Func<string, string, string> preprocess, DxcCompiler compiler, List<string> arguments, string rulesVersion, bool vulkan = false)
         {
             string toolchain = DxcCompiler.ToolchainVersion + (vulkan ? "-vulkan-callables-1" : "");
-            string sources = string.Concat(new[] { Library, Shaders }
+            var declared = PathTracingInlineDeclarations.All();
+            string sources = string.Concat(new[] { Library, Shaders }.Concat(PathTracingInlineDeclarations.SourceRoots(declared))
                 .SelectMany(root => Directory.EnumerateFiles(FileUtil.GetPhysicalPath(root), "*.*", SearchOption.AllDirectories))
                 .Where(p => p.EndsWith(".hlsl", StringComparison.Ordinal) || p.EndsWith(".hlsli", StringComparison.Ordinal) || p.EndsWith(".h", StringComparison.Ordinal))
                 .OrderBy(p => p, StringComparer.Ordinal).Select(File.ReadAllText));
             string key = Hash128.Compute(Version + rulesVersion + toolchain + string.Join(" ", arguments) + shared +
-                string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath)).ToString();
+                string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath) +
+                PathTracingInlineDeclarations.Key(declared)).ToString();
             var shading = new[] { registry.Performance, registry.Quality, registry.CacheUpdate, registry.Reference, registry.Build, registry.Fill };
             if (vulkan) shading = shading.Concat(new[] { registry.PRTBakeCapture, registry.PRTBakePlacement }).ToArray();
             var visibility = new[] { registry.TemporalResampling, registry.SpatialResampling, registry.FinalShading };
+            if (declared.Any(d => registry.Find(d.Name) == null))
+                registry.ModulesHash = null;
+            else
+            {
+                shading = shading.Concat(declared.Where(d => d.Materials).Select(d => registry.Find(d.Name))).ToArray();
+                visibility = visibility.Concat(declared.Where(d => !d.Materials).Select(d => registry.Find(d.Name))).ToArray();
+            }
             if (registry.ModulesHash == key && shading.Concat(visibility).All(p => p?.Compute && p.RayGenSer && p.Coverage) &&
                 shading.All(p => p.Materials.Length == materials.Length && p.Materials.All(m => m.Code)) && visibility.All(p => p.Materials.Length == 0))
             {
@@ -134,6 +143,11 @@ namespace Illusion.Rendering.Editor
                 registry.PRTBakeCapture = Program("InlinePRTBakeCapture", bake, "PRTBakeCapture");
                 registry.PRTBakePlacement = Program("InlinePRTBakePlacement", bake, "PRTBakePlacement");
             }
+            registry.Declared = declared.Select(d => new PathTracingInlineRegistry.DeclaredProgram
+            {
+                Name = d.Name,
+                Program = Program("Inline" + d.Name.Replace(".", ""), d.Consumer, d.Entry, d.Native16, d.Materials)
+            }).ToArray();
 
             var abi = new Bindings(jobs.Select(j => j.Document));
             foreach (var job in jobs)

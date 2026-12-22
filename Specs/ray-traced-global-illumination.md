@@ -4,7 +4,7 @@
 |---|---|
 | Version | 1.4.4 |
 | Status | Living |
-| Date | 2026-12-21 |
+| Date | 2026-12-22 |
 | Related Specs | [Ray Tracing Scene](ray-tracing-scene.md), [Inline Ray Tracing](inline-ray-tracing.md), [Path Tracing](path-tracing.md), [Rendering Pipeline](rendering-pipeline.md), [Render Resources](render-resources.md), [Materials and Shaders](materials-and-shaders.md), [Shader Variant Stripping](shader-variant-stripping.md) |
 
 Ray traced global illumination (RTGI) adds indirect diffuse and indirect specular lighting to raster cameras. The raster opaque prepass provides the receiving surface; rays from it are traced through the same [ray tracing scene](ray-tracing-scene.md), materials and lights as [path tracing](path-tracing.md); ReSTIR GI reuses the resulting samples across neighboring pixels and frames; NRD denoises them; and the Forward materials consume the result through the existing indirect lighting seams. Raster direct lighting, shadows, material response and subsurface scattering are unchanged.
@@ -116,6 +116,7 @@ Quality mode only.
 | Ray traced global illumination | The renderer capability, the runtime switch and an enabled RTGI Volume; Forward or Forward+; ray tracing and Direct3D 12 support; the selected denoiser's backend is available; Game base or Scene View camera; not path traced. | The camera uses SSGI when that applies, otherwise no indirect diffuse override; RTGI specular is absent from the SSR seam. |
 
 - **Precedence.** When both SSGI and RTGI apply to a camera, RTGI is used and SSGI does no work.
+- **External implementation.** Another package can register an implementation of the ray traced indirect lighting (`ExternalRayTracedLighting.Register`). It shares the renderer capability, the runtime switch and the camera rules above. When it reports itself active for a camera, it renders that camera's indirect diffuse instead of the built-in RTGI, and SSGI does no work.
 - **Variants.** RTGI makes the screen-space global illumination and SSR material states reachable. The opaque SSR stage then runs for every eligible camera, so the SSR seam is black where neither SSR nor RTGI specular applies.
 - **Volume.** The RTGI Volume selects the estimate: mode, resolution, checkerboard, specular, resampling, bias correction, radiance clamp and denoiser. Performance mode, half resolution, checkerboard and specular are the defaults. Quality mode adds the per-camera radiance cache. Its rays are regrouped by the surfaces they hit before shading, on GPUs that support shader execution reordering, unless the Volume turns that off; this changes performance only. With specular off, the diffuse signal is the one the receiver's diffuse sampling produces, and the SSR seam carries SSR alone.
 - **Unavailable backend.** An unavailable device or denoiser backend reports its reason once and leaves the camera on its non-RTGI path.

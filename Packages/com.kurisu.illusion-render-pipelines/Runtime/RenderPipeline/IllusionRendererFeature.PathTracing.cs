@@ -19,6 +19,8 @@ namespace Illusion.Rendering
 
         private RayTracedGlobalIlluminationPass _rayTracedGlobalIlluminationPass;
 
+        private IExternalRayTracedLighting _externalRayTracedLighting;
+
         private RayReconstructionGuidesPass _rayReconstructionGuidesPass;
 
         private RayReconstructionPass _rayReconstructionPass;
@@ -66,6 +68,8 @@ namespace Illusion.Rendering
             _rayReconstructionPass = new RayReconstructionPass();
             if (rayTracedGlobalIllumination && RayTracedGlobalIlluminationPass.HasResources(resources))
                 _rayTracedGlobalIlluminationPass = new RayTracedGlobalIlluminationPass(resources, _rendererData, _rayTracingScene);
+            if (rayTracedGlobalIllumination && ExternalRayTracedLighting.Factory != null)
+                _externalRayTracedLighting = ExternalRayTracedLighting.Factory(_rendererData, _rayTracingScene);
             if (!pathTracing || !resources.pathTracingAccumulationCS || !resources.pathTracingOutputShader || !resources.pathTracingRealtimeCS)
                 return;
             _pathTracingPass = new PathTracingPass(resources, _rendererData, _rayTracingScene);
@@ -91,6 +95,7 @@ namespace Illusion.Rendering
                 SafeDispose(ref _pathTracingPass);
             }
             SafeDispose(ref _rayTracedGlobalIlluminationPass);
+            SafeDispose(ref _externalRayTracedLighting);
             _rayReconstructionGuidesPass = null;
             _rayReconstructionPass = null;
             SafeDispose(ref _rayTracingScene);
@@ -100,6 +105,7 @@ namespace Illusion.Rendering
         {
             _pathTracingPass?.ReleaseUnused();
             _rayTracedGlobalIlluminationPass?.ReleaseUnused();
+            _externalRayTracedLighting?.ReleaseUnused();
             _rayTracingScene.ReleaseUnused();
         }
 
@@ -156,7 +162,20 @@ namespace Illusion.Rendering
             return true;
         }
 
+        // Whether any ray traced GI renders this camera: the external one (see UseExternalRayTracedLighting) or the built-in one.
         private bool UseRayTracedGlobalIllumination(Camera camera, IllusionRuntimeRenderingConfig config, bool isDeferred)
+        {
+            return UseExternalRayTracedLighting(camera, config, isDeferred) || UseBuiltInRayTracedGlobalIllumination(camera, config, isDeferred);
+        }
+
+        // An external implementation takes precedence over the built-in one when both are enabled.
+        private bool UseExternalRayTracedLighting(Camera camera, IllusionRuntimeRenderingConfig config, bool isDeferred)
+        {
+            return _externalRayTracedLighting != null && !isDeferred && config.EnableRayTracedGlobalIllumination && IsPathTracingCamera(camera)
+                   && _externalRayTracedLighting.IsActive(camera);
+        }
+
+        private bool UseBuiltInRayTracedGlobalIllumination(Camera camera, IllusionRuntimeRenderingConfig config, bool isDeferred)
         {
             if (_rayTracedGlobalIlluminationPass == null || isDeferred || !config.EnableRayTracedGlobalIllumination || !IsPathTracingCamera(camera))
                 return false;

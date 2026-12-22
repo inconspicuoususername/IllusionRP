@@ -1,0 +1,29 @@
+// Registers ReSTIR GI with IllusionRP's renderer feature and declares its ray query programs.
+using Illusion.Rendering;
+using Illusion.Rendering.PathTracing;
+using UnityEngine;
+
+// Compiled by Tools/IllusionRP/Generate Inline Evaluators, with the scene's material evaluators in.
+[assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.HitDebug, "Packages/io.davud.restir-gi/Shaders/HitDebug.hlsl", "ReSTIRGIHitDebug")]
+
+namespace ReSTIRGI
+{
+    internal static class ReSTIRGIPrograms
+    {
+        public const string HitDebug = "ReSTIRGI.HitDebug";
+    }
+
+#if UNITY_EDITOR
+    [UnityEditor.InitializeOnLoad]
+#endif
+    internal static class ReSTIRGIRegistration
+    {
+        static ReSTIRGIRegistration() => Register();
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void Register()
+        {
+            ExternalRayTracedLighting.Register((rendererData, scene) => new ReSTIRGILighting(rendererData, scene));
+        }
+    }
+}

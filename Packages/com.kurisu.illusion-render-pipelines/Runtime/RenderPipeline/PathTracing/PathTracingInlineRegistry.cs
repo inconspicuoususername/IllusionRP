@@ -47,6 +47,13 @@ namespace Illusion.Rendering
         }
 
         [Serializable]
+        public sealed class DeclaredProgram
+        {
+            public string Name;
+            public PathTracing.PathTracingInlineProgram Program;
+        }
+
+        [Serializable]
         public sealed class ShaderKeywords
         {
             public Shader Shader;
@@ -76,6 +83,9 @@ namespace Illusion.Rendering
         public PathTracing.PathTracingInlineProgram PRTBakeCapture;
         public PathTracing.PathTracingInlineProgram PRTBakePlacement;
 
+        // Programs other packages declare with PathTracingInlineProgramAttribute.
+        public DeclaredProgram[] Declared = Array.Empty<DeclaredProgram>();
+
         public string Hash;
         [HideInInspector] public string ModulesHash;
 
@@ -83,6 +93,15 @@ namespace Illusion.Rendering
         [NonSerialized] private Dictionary<EntityId, HashSet<string>> _passKeywords;
 
         public const int NoEvaluator = -1;
+
+        // A declared program by name, or null if it hasn't been generated yet.
+        public PathTracing.PathTracingInlineProgram Find(string name)
+        {
+            foreach (DeclaredProgram declared in Declared)
+                if (declared.Name == name)
+                    return declared.Program;
+            return null;
+        }
 
         public int FindEvaluator(Material material)
         {

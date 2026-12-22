@@ -1,0 +1,20 @@
+# Measurement scripts
+
+Run the `.cs` files with the Unity editor MCP's `script_eval` (file parameter), the Python with `python3 -I`.
+Unity ignores this folder (`Tools~`).
+
+- `setup.cs`: in play mode, hosts, turns the flashlight on and DLSS RR off. Run again until it returns "ready".
+- `restir_on.cs`: turns ReSTIR GI on in the global volume's runtime profile, with the debug view named in the AppDomain
+  value "restirView" (default HitAlbedo). Runtime profile only: changes don't reach the asset.
+- `editor.sh`: start or kill the editor by PID, bounded. Ask before killing it.
+- `noise.py`: blotch metric for game view captures (band-pass luminance energy on flat pixels).
+- `diff.py`: error of a frame in motion against the converged frame at the same pose (blotch, grain, lag).
+
+`old/` holds the scripts used on IllusionRP's previous ray traced GI (Docs/rtgi-rework.md in KIY, sections 1b and 1c).
+They read that implementation's buffers and volume and write to old session scratchpad paths, so they only work there
+as they are, but their methods carry over:
+
+- `converge.cs`, `queue.cs`, `convstatus.cs`, `run_conv.sh`: converge the raw GI (denoiser off) per mode and save it.
+- `bias.py`, `ratios.py`, `analyze.py`, `noisecmp.py`: bias of each mode and noise of a short average against a reference.
+- `baseline.cs`, `confstats.cs`, `repeat.cs`, `fps.cs`: light change and confidence readbacks, frame time.
+- `fireflies*.py`, `ff_load.py`, `dump.cs`, `nee.py`: per-sample dumps; `nee.py` is the light-at-the-hit test from 1c.

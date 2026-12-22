@@ -47,6 +47,14 @@ namespace Illusion.Rendering.Editor
                 new("InlinePRTBakeCapture", Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl", "PRTBakeCapture", false, p => registry.PRTBakeCapture = p),
                 new("InlinePRTBakePlacement", Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl", "PRTBakePlacement", false, p => registry.PRTBakePlacement = p),
             };
+            var declared = new List<PathTracingInlineRegistry.DeclaredProgram>();
+            foreach (var d in PathTracingInlineDeclarations.All())
+            {
+                var entry = new PathTracingInlineRegistry.DeclaredProgram { Name = d.Name };
+                declared.Add(entry);
+                jobs.Add(new("Inline" + d.Name.Replace(".", ""), d.Consumer, d.Entry, d.Native16, p => entry.Program = p));
+            }
+            registry.Declared = declared.ToArray();
             foreach (Job job in jobs)
             {
                 EditorUtility.DisplayProgressBar("Path Tracing Inline Evaluators", $"Preprocessing Vulkan program {job.Name}", 0f);

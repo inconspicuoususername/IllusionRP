@@ -442,8 +442,11 @@ namespace Illusion.Rendering
 
             _mainLightCasterScope?.BeginCameraCull(cameraData.camera, renderer);
             // Collecting skinned renderers into the acceleration structure after the shadow casters are culled invalidates that culling.
-            if (UseRayTracedGlobalIllumination(cameraData.camera, IllusionRuntimeRenderingConfig.Get(),
-                    UniversalRenderingUtility.GetRenderingModeActual(renderer) == RenderingMode.Deferred))
+            var config = IllusionRuntimeRenderingConfig.Get();
+            bool isDeferred = UniversalRenderingUtility.GetRenderingModeActual(renderer) == RenderingMode.Deferred;
+            if (UseExternalRayTracedLighting(cameraData.camera, config, isDeferred))
+                _externalRayTracedLighting.UpdateScene(cameraData.camera);
+            else if (UseBuiltInRayTracedGlobalIllumination(cameraData.camera, config, isDeferred))
                 _rayTracedGlobalIlluminationPass.UpdateScene(cameraData.camera);
         }
 
@@ -509,6 +512,7 @@ namespace Illusion.Rendering
                                                         && supportsTransparentSSRCompute;
 
             bool useRayTracedGlobalIllumination = UseRayTracedGlobalIllumination(renderingData.cameraData.camera, config, isDeferred);
+            bool useExternalRayTracedLighting = UseExternalRayTracedLighting(renderingData.cameraData.camera, config, isDeferred);
             var screenSpaceGlobalIlluminationParam = VolumeManager.instance.stack.GetComponent<ScreenSpaceGlobalIllumination>();
             bool useScreenSpaceGlobalIllumination = config.EnableScreenSpaceGlobalIllumination
                                                     && screenSpaceGlobalIllumination && !isPreviewCamera
@@ -674,7 +678,11 @@ namespace Illusion.Rendering
                 renderer.EnqueuePass(_screenSpaceGlobalIlluminationPass);
             }
 
-            if (useRayTracedGlobalIllumination)
+            if (useExternalRayTracedLighting)
+            {
+                _externalRayTracedLighting.EnqueuePasses(renderer, renderingData.cameraData.camera);
+            }
+            else if (useRayTracedGlobalIllumination)
             {
                 renderer.EnqueuePass(_rayTracedGlobalIlluminationPass);
             }
@@ -808,7 +816,7 @@ namespace Illusion.Rendering
             {
                 renderer.EnqueuePass(_transparentSSRDebugPass);
             }
-            if (useRayTracedGlobalIllumination && config.RayTracedGlobalIlluminationDebugView != RayTracedGIDebugView.None)
+            if (useRayTracedGlobalIllumination && !useExternalRayTracedLighting && config.RayTracedGlobalIlluminationDebugView != RayTracedGIDebugView.None)
             {
                 renderer.EnqueuePass(_rayTracedGIDebugPass);
             }

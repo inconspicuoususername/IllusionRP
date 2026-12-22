@@ -4,7 +4,7 @@
 |---|---|
 | Version | 1.4.7 |
 | Status | Draft |
-| Date | 2026-12-20 |
+| Date | 2026-12-22 |
 | Related Specs | [Ray Tracing Scene](ray-tracing-scene.md), [Ray Traced Global Illumination](ray-traced-global-illumination.md), [Path Tracing](path-tracing.md), [Materials and Shaders](materials-and-shaders.md), [ASE Shader Workflow](ase-shader-workflow.md), [Shader Variant Stripping](shader-variant-stripping.md), [Third-Party Source Imports](third-party-source-imports.md) |
 
 Inline ray tracing traces ray traced global illumination (RTGI) and path tracing without Unity ray tracing shaders. Unity prepares hit groups for every instance of every acceleration structure bound to its ray generation dispatches, on every dispatch, so that path's CPU cost grows with the size of the scene. Instead, each tracing stage is a ray generation program that the native backend dispatches. Rays traverse the scene with ray queries, and each accepted closest hit is shaded by its material's own module after the GPU regroups rays by the material they hit. The shader table holds one record per material evaluator, never one per instance. Imported materials use their own `PathTracing` pass source. A runtime extension can provide a native closest-hit module and a verified standard coverage record instead.
@@ -42,6 +42,7 @@ Inline ray tracing traces ray traced global illumination (RTGI) and path tracing
 - **Dispatch.** Unity binds a stage's resources, globals and output targets to a compute binding carrier as it would for any compute pass. The native backend replaces that carrier's dispatch with the stage's ray generation dispatch over the same bindings, on the same command list and in the same pass order. A stage never sees Unity's ray tracing shader bindings.
 - **Shader table.** The native backend owns one shader table per program. It holds one record per material evaluator, plus the miss record. Adding, removing or moving instances does not change it. It changes only when the set of evaluators changes.
 - **Pipelines.** A program's pipeline links the stage with the material modules. It is created when the program or the module set changes, never per frame. A pipeline whose stage, modules and bindings are unchanged is reused when its owner is recreated, such as after a script reload or a Play Mode change. Creating a pipeline can take seconds, so it never blocks rendering: the pipelines a frame needs are created in the background and in parallel. Until they all exist, RTGI is not applied and path tracing shows black, and the Editor lists the creation as a background task and keeps its views drawing until it finishes.
+- **Declared programs.** Another assembly can declare a tracing program with `PathTracingInlineProgramAttribute` (name, consumer HLSL file, entry `void Entry(uint2 pixel)`, with or without material modules). Generation compiles it like the built-in stages, and its package's shader sources take part in deciding when programs are stale. The registry finds it by name (`PathTracingInlineRegistry.Find`).
 - **Visibility stages.** RTGI resampling and final shading trace visibility rays only. Their programs link the coverage library and no material modules, so their pipelines do not change with the module set.
 
 ## Acceleration structure
