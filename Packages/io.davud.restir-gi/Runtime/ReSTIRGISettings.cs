@@ -17,7 +17,8 @@ namespace ReSTIRGI
         // with raster lighting before tonemapping.
         SurfaceDirectDiffuse,
         // Each pixel's temporal history: red for none, green at the history length. Dark blue without a surface.
-        TemporalConfidence
+        TemporalConfidence,
+        JacobianHeatmap
     }
 
     public enum ReSTIRGIMisWeights

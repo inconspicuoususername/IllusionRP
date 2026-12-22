@@ -31,6 +31,7 @@ int2 ReSTIRGIPermute(int2 pixel, uint frame)
     return ((pixel + offset) ^ 3) - offset;
 }
 
+// ENTRY
 void ReSTIRGITemporal(uint2 pixel)
 {
     const ReSTIRGIConstants c = _ReSTIRGIConstants[0];

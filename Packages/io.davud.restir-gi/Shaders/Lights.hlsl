@@ -8,7 +8,7 @@
 // Matches ReSTIRGILight in ReSTIRGILights.cs.
 struct ReSTIRGILight
 {
-    // w: 0 point, 1 spot, 2 directional.
+    // xyz: world position; w: 0 point, 1 spot, 2 directional.
     float4 positionType;
     // xyz: where the light points; w: range.
     float4 directionRange;
@@ -26,6 +26,7 @@ Texture2DArray<float4> _ReSTIRGICookies;
 #define RESTIR_GI_COOKIE_SIZE 256
 // Directional lights are tested for shadows this far.
 #define RESTIR_GI_DIRECTIONAL_DISTANCE 1e4
+#define RESTIR_GI_LIGHT_MIN_DISTANCE 1e-6
 
 // A spot's cookie where the way from the light to the point crosses it, as URP projects it over the outer cone.
 float3 ReSTIRGISpotCookie(ReSTIRGILight light, float3 fromLight)
@@ -47,13 +48,14 @@ float3 ReSTIRGILightIrradiance(ReSTIRGILight light, float3 position, float3 norm
         return light.colorCookie.rgb * saturate(dot(normal, toLight));
     }
     const float3 offset = light.positionType.xyz - position;
-    const float distance2 = max(dot(offset, offset), 1e-6);
+    const float distance2 = max(dot(offset, offset), RESTIR_GI_LIGHT_MIN_DISTANCE);
     lightDistance = sqrt(distance2);
     toLight = offset / lightDistance;
     const float cosine = dot(normal, toLight);
     const float range2 = light.directionRange.w * light.directionRange.w;
     if (cosine <= 0.0 || distance2 >= range2)
         return 0.0;
+    // attenuation windowing to prevent sudden range cuts.
     const float window = saturate(1.0 - (distance2 * distance2) / (range2 * range2));
     float3 attenuation = window * window / distance2;
     if (light.positionType.w > 0.5)

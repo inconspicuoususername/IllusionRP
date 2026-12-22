@@ -74,6 +74,7 @@ bool ReSTIRGITracePath(RayDesc ray, inout ReSTIRGIRandom random, out ReSTIRGIHit
     return firstHit.t > 0.0;
 }
 
+// ENTRY
 void ReSTIRGISample(uint2 pixel)
 {
     const ReSTIRGIConstants c = _ReSTIRGIConstants[0];

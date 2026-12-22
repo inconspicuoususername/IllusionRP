@@ -432,7 +432,9 @@ namespace ReSTIRGI
                     throw new InvalidOperationException("the inline scene records are unavailable.");
                 bool ready = hitView
                     ? Prepare(_hitDebug, ReSTIRGIPrograms.HitDebug)
-                    : Prepare(_sample, ReSTIRGIPrograms.Sample) & Prepare(_temporal, ReSTIRGIPrograms.Temporal) & Prepare(_spatial, ReSTIRGIPrograms.Spatial);
+                    : Prepare(_sample, ReSTIRGIPrograms.Sample) 
+                      & Prepare(_temporal, ReSTIRGIPrograms.Temporal) 
+                      & Prepare(_spatial, ReSTIRGIPrograms.Spatial);
                 _failure = null;
                 return ready;
             }

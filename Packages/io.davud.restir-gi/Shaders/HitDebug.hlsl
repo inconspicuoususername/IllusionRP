@@ -11,13 +11,6 @@
 RWTexture2D<float4> _ReSTIRGIDebugOutput;
 Texture2D<float2> _ReSTIRGIExposure;
 
-// Matches ReSTIRGIDebugView.
-#define RESTIR_GI_DEBUG_HIT_ALBEDO 1
-#define RESTIR_GI_DEBUG_HIT_NORMAL 2
-#define RESTIR_GI_DEBUG_HIT_DISTANCE 3
-#define RESTIR_GI_DEBUG_HIT_EMISSION 4
-#define RESTIR_GI_DEBUG_SURFACE_DIRECT_DIFFUSE 5
-
 void ReSTIRGIHitDebug(uint2 pixel)
 {
     const ReSTIRGIConstants c = _ReSTIRGIConstants[0];
