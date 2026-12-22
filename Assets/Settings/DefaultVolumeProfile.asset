@@ -88,13 +88,13 @@ MonoBehaviour:
     m_OverrideState: 1
     m_Value: 1024
   adaptiveTileResolution:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 1
   adaptiveAtlasResolution:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 4096
   maximumAdaptiveTileResolution:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 3072
   perObjectShadowLengthOffset:
     m_OverrideState: 1
@@ -780,6 +780,10 @@ MonoBehaviour:
   - {fileID: -5122344908078174850}
   - {fileID: 8009222647674479092}
   - {fileID: -1780600413047744130}
+  - {fileID: 1693796468494774877}
+  - {fileID: 6562691404323901968}
+  - {fileID: 2813123497156506509}
+  - {fileID: 6254956278377473730}
 --- !u!114 &34584373175545700
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -826,6 +830,63 @@ MonoBehaviour:
   worldOffset:
     m_OverrideState: 1
     m_Value: {x: 0, y: 0, z: 0}
+--- !u!114 &1693796468494774877
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6b555fc3b60d58f469b1f34a7eeda3a8, type: 3}
+  m_Name: PathTracing
+  m_EditorClassIdentifier: Illusion.RenderPipelines::Illusion.Rendering.PathTracing.PathTracing
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  mode:
+    m_OverrideState: 1
+    m_Value: 0
+  layerMask:
+    m_OverrideState: 1
+    m_Value:
+      serializedVersion: 2
+      m_Bits: 4294967295
+  maximumSamples:
+    m_OverrideState: 1
+    m_Value: 256
+  realtimeSamplesPerPixel:
+    m_OverrideState: 1
+    m_Value: 1
+  rayReconstruction:
+    m_OverrideState: 1
+    m_Value: 1
+  rayReconstructionQuality:
+    m_OverrideState: 1
+    m_Value: 2
+  bounceCount:
+    m_OverrideState: 1
+    m_Value: 16
+  diffuseBounceCount:
+    m_OverrideState: 1
+    m_Value: 2
+  lightSampling:
+    m_OverrideState: 1
+    m_Value: 1
+  directionalAngularDiameter:
+    m_OverrideState: 1
+    m_Value: 0.5
+  referenceFireflyFilterThreshold:
+    m_OverrideState: 1
+    m_Value: 5
+  realtimeFireflyFilterThreshold:
+    m_OverrideState: 1
+    m_Value: 0.1
+  environmentDiffuseMipOffset:
+    m_OverrideState: 1
+    m_Value: 0
 --- !u!114 &1937456780381591539
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -951,6 +1012,46 @@ MonoBehaviour:
   texture:
     m_OverrideState: 1
     m_Value: {fileID: 0}
+--- !u!114 &2813123497156506509
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0d0a3672e885e294397881bcd8e7a374, type: 3}
+  m_Name: SunShafts
+  m_EditorClassIdentifier: Illusion.RenderPipelines::Illusion.Rendering.PostProcessing.SunShafts
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  thresholdColor:
+    m_OverrideState: 1
+    m_Value: {r: 0.50196, g: 0.50196, b: 0.50196, a: 1}
+  shaftsColor:
+    m_OverrideState: 1
+    m_Value: {r: 1, g: 1, b: 1, a: 1}
+  maxRadius:
+    m_OverrideState: 1
+    m_Value: 0.75
+  blurRadius:
+    m_OverrideState: 1
+    m_Value: 5
+  intensity:
+    m_OverrideState: 1
+    m_Value: 5
+  iterations:
+    m_OverrideState: 1
+    m_Value: 2
+  resolution:
+    m_OverrideState: 1
+    m_Value: 2
+  blendMode:
+    m_OverrideState: 1
+    m_Value: 1
 --- !u!114 &3316782893554295826
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -1144,28 +1245,28 @@ MonoBehaviour:
     m_OverrideState: 1
     m_Value: 4
   penumbraMaskDilation:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 16
   penumbraMaskMinDilation:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 4
   penumbraMaskDilationFadeStart:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 8
   penumbraMaskDilationFadeEnd:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 30
   usePenumbraMask:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 1
   shadowTemporalAccumulation:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 1
   shadowSpatialDenoise:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 0
   shadowDenoiseKernelSize:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 4
 --- !u!114 &6159803149285119660
 MonoBehaviour:
@@ -1237,6 +1338,89 @@ MonoBehaviour:
   shadingRate:
     m_OverrideState: 1
     m_Value: 0
+--- !u!114 &6254956278377473730
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: cb3a75e8362a6ae4cb94330e689f7ecf, type: 3}
+  m_Name: AreaLighting
+  m_EditorClassIdentifier: Illusion.RenderPipelines::Illusion.Rendering.AreaLights.AreaLighting
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  shadowAtlasResolution:
+    m_OverrideState: 1
+    m_Value: 4096
+  maxShadowResolution:
+    m_OverrideState: 1
+    m_Value: 2048
+  shadowAtlasDepthBits:
+    m_OverrideState: 1
+    m_Value: 32
+  maxShadowRequests:
+    m_OverrideState: 1
+    m_Value: 8
+--- !u!114 &6562691404323901968
+MonoBehaviour:
+  m_ObjectHideFlags: 3
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 67c16e75b39d97e45ae608f62535b900, type: 3}
+  m_Name: RayTracedGlobalIllumination
+  m_EditorClassIdentifier: Illusion.RenderPipelines::Illusion.Rendering.RayTracedGlobalIllumination
+  active: 1
+  enable:
+    m_OverrideState: 1
+    m_Value: 0
+  mode:
+    m_OverrideState: 1
+    m_Value: 0
+  halfResolution:
+    m_OverrideState: 1
+    m_Value: 1
+  checkerboard:
+    m_OverrideState: 1
+    m_Value: 1
+  specular:
+    m_OverrideState: 1
+    m_Value: 1
+  resamplingMode:
+    m_OverrideState: 1
+    m_Value: 3
+  temporalBiasCorrection:
+    m_OverrideState: 1
+    m_Value: 3
+  maxHistoryLength:
+    m_OverrideState: 1
+    m_Value: 8
+  maxReservoirAge:
+    m_OverrideState: 1
+    m_Value: 60
+  spatialBiasCorrection:
+    m_OverrideState: 1
+    m_Value: 3
+  spatialSamples:
+    m_OverrideState: 1
+    m_Value: 2
+  spatialRadius:
+    m_OverrideState: 1
+    m_Value: 32
+  radianceClamp:
+    m_OverrideState: 1
+    m_Value: 100
+  denoiser:
+    m_OverrideState: 1
+    m_Value: 1
 --- !u!114 &6925801684608674768
 MonoBehaviour:
   m_ObjectHideFlags: 3
@@ -1444,7 +1628,7 @@ MonoBehaviour:
     m_OverrideState: 1
     m_Value: 0
   sceneViewPreferFixedExposure:
-    m_OverrideState: 0
+    m_OverrideState: 1
     m_Value: 0
   proceduralCenter:
     m_OverrideState: 1
