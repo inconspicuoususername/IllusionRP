@@ -4,12 +4,14 @@ using Illusion.Rendering.PathTracing;
 using UnityEngine;
 
 // Compiled by Tools/IllusionRP/Generate Inline Evaluators, with the scene's material evaluators in.
+[assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.Sample, "Packages/io.davud.restir-gi/Shaders/Sample.hlsl", "ReSTIRGISample")]
 [assembly: PathTracingInlineProgram(ReSTIRGI.ReSTIRGIPrograms.HitDebug, "Packages/io.davud.restir-gi/Shaders/HitDebug.hlsl", "ReSTIRGIHitDebug")]
 
 namespace ReSTIRGI
 {
     internal static class ReSTIRGIPrograms
     {
+        public const string Sample = "ReSTIRGI.Sample";
         public const string HitDebug = "ReSTIRGI.HitDebug";
     }
 

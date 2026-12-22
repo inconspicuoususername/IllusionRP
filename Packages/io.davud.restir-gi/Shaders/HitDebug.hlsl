@@ -6,14 +6,17 @@
 #define USE_RAY_QUERY 1
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PathTracing/Inline/PathTracingInline.hlsl"
 #include "Packages/io.davud.restir-gi/Shaders/Common.hlsl"
+#include "Packages/io.davud.restir-gi/Shaders/Lights.hlsl"
 
 RWTexture2D<float4> _ReSTIRGIDebugOutput;
+Texture2D<float2> _ReSTIRGIExposure;
 
 // Matches ReSTIRGIDebugView.
 #define RESTIR_GI_DEBUG_HIT_ALBEDO 1
 #define RESTIR_GI_DEBUG_HIT_NORMAL 2
 #define RESTIR_GI_DEBUG_HIT_DISTANCE 3
 #define RESTIR_GI_DEBUG_HIT_EMISSION 4
+#define RESTIR_GI_DEBUG_SURFACE_DIRECT_LIGHT 5
 
 void ReSTIRGIHitDebug(uint2 pixel)
 {
@@ -22,6 +25,13 @@ void ReSTIRGIHitDebug(uint2 pixel)
     if (!surface.valid)
     {
         _ReSTIRGIDebugOutput[pixel] = 0.0;
+        return;
+    }
+
+    if (c.debugView == RESTIR_GI_DEBUG_SURFACE_DIRECT_LIGHT)
+    {
+        const float3 irradiance = ReSTIRGIDirectIrradiance(surface.position, surface.normal, surface.normal);
+        _ReSTIRGIDebugOutput[pixel] = float4(irradiance / RESTIR_GI_PI * _ReSTIRGIExposure.Load(int3(0, 0, 0)).x, 1.0);
         return;
     }
 

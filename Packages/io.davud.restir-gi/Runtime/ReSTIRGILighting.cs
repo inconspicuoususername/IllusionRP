@@ -1,4 +1,5 @@
 // What IllusionRP's renderer feature talks to: decides when ReSTIR GI runs and enqueues its passes.
+using System.Collections.Generic;
 using Illusion.Rendering;
 using Illusion.Rendering.PathTracing;
 using Illusion.Rendering.Shadows;
@@ -14,6 +15,13 @@ namespace ReSTIRGI
         private readonly PathTracingSharedScene _scene;
         private readonly ReSTIRGITracePass _trace;
         private readonly ReSTIRGIDebugPass _debug;
+        private readonly Dictionary<EntityId, ReSTIRGICamera> _cameras = new();
+        private readonly List<EntityId> _expired = new();
+
+        // Cameras that haven't rendered for this many frames lose their state.
+        private const int CameraTimeoutFrames = 60;
+
+        public ReSTIRGILights Lights { get; } = new();
 
         public ReSTIRGILighting(IllusionRendererData rendererData, PathTracingSharedScene scene)
         {
@@ -49,14 +57,36 @@ namespace ReSTIRGI
                 renderer.EnqueuePass(_debug);
         }
 
+        public ReSTIRGICamera GetCamera(Camera camera)
+        {
+            if (!_cameras.TryGetValue(camera.GetEntityId(), out var state))
+                _cameras.Add(camera.GetEntityId(), state = new ReSTIRGICamera());
+            state.LastUsedFrame = Time.frameCount;
+            state.CameraName = camera.name;
+            return state;
+        }
+
         public void ReleaseUnused()
         {
+            foreach (var pair in _cameras)
+                if (Time.frameCount - pair.Value.LastUsedFrame > CameraTimeoutFrames)
+                    _expired.Add(pair.Key);
+            foreach (var id in _expired)
+            {
+                _cameras[id].Dispose();
+                _cameras.Remove(id);
+            }
+            _expired.Clear();
         }
 
         public void Dispose()
         {
             _trace.Dispose();
             _debug.Dispose();
+            Lights.Dispose();
+            foreach (var state in _cameras.Values)
+                state.Dispose();
+            _cameras.Clear();
         }
     }
 }

@@ -12,6 +12,13 @@ struct ReSTIRGIConstants
     float rayBias;
     uint debugView;
     uint frame;
+    uint lightCount;
+    // Surfaces a path visits after the visible one: 1 is one bounce of light.
+    uint maxBounces;
+    // Frames already in the reference accumulation; 0 restarts it.
+    uint accumulatedFrames;
+    // Whether the output is the reference accumulation instead of this frame's estimate.
+    uint accumulate;
 };
 
 StructuredBuffer<ReSTIRGIConstants> _ReSTIRGIConstants;
@@ -48,10 +55,16 @@ ReSTIRGISurface ReSTIRGILoadSurface(uint2 pixel)
     return surface;
 }
 
-// Where rays leave the surface: pushed off along the normal, more with distance to cover depth precision.
+// Where rays leave a surface: pushed off along the normal, more with distance from the camera to cover precision.
+float3 ReSTIRGIOffsetRay(float3 position, float3 normal)
+{
+    const ReSTIRGIConstants c = _ReSTIRGIConstants[0];
+    return position + normal * (c.rayBias + distance(position, c.cameraPosition.xyz) * 1e-4);
+}
+
 float3 ReSTIRGIRayOrigin(ReSTIRGISurface surface)
 {
-    return surface.position + surface.normal * (_ReSTIRGIConstants[0].rayBias + surface.viewDistance * 1e-4);
+    return ReSTIRGIOffsetRay(surface.position, surface.normal);
 }
 
 // PCG: one random uint per call, seeded per pixel and frame.

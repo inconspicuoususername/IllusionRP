@@ -4,8 +4,11 @@ Run the `.cs` files with the Unity editor MCP's `script_eval` (file parameter), 
 Unity ignores this folder (`Tools~`).
 
 - `setup.cs`: in play mode, hosts, turns the flashlight on and DLSS RR off. Run again until it returns "ready".
-- `restir_on.cs`: turns ReSTIR GI on in the global volume's runtime profile, with the debug view named in the AppDomain
-  value "restirView" (default HitAlbedo). Runtime profile only: changes don't reach the asset.
+- `restir_on.cs`: turns ReSTIR GI on in the global volume's runtime profile, with settings from the AppDomain
+  value "restir" (for example "view=None,accumulate=1,bounces=1"). Runtime profile only: changes don't reach the asset.
+- `status.cs`: per camera, the frames in the reference accumulation and why it last restarted.
+- `readback.cs`: writes a per-camera texture (Radiance, Accumulation, Output) to a float32 file for the Python scripts.
+- `snapshot.cs`: restarts the accumulation and writes it at exactly N frames (for noise against a reference).
 - `editor.sh`: start or kill the editor by PID, bounded. Ask before killing it.
 - `noise.py`: blotch metric for game view captures (band-pass luminance energy on flat pixels).
 - `diff.py`: error of a frame in motion against the converged frame at the same pose (blotch, grain, lag).

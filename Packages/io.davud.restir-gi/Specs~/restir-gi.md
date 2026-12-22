@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Living, phase 0 |
+| Status | Living, phase 1 (sampling without reuse) |
 | Date | 2026-12-22 |
 | Plan | `Docs/rtgi-rework.md` in KIY (phases, measurements) |
 | Related | IllusionRP specs: Ray Traced Global Illumination (external implementation), Inline Ray Tracing (declared programs), Ray Tracing Scene |
@@ -24,20 +24,40 @@ now; the plan and the numbers live in the KIY doc.
 - **Hit shading.** `PathTracingInlineTraceHit` then `PathTracingInlineShadeHit` give the hit's surface record
   (`IllusionPathPayload`).
 - **Output.** `_IndirectDiffuseTexture`, read by the lit shaders.
+- **Regeneration** must happen outside play mode: programs regenerated during play write nothing until it restarts.
 - All IllusionRP types it uses are internal to IllusionRP (`InternalsVisibleTo("ReSTIRGI")`).
 
 ## Inputs
 
 - Depth: IllusionRP's depth pyramid (mip 0). Normals: URP's camera normals texture (world space).
 - `ReSTIRGIConstants` (one-element structured buffer): pixel-to-world transform relative to the camera (with jitter),
-  camera position, far depth value, ray bias, debug view, frame index.
+  camera position, far depth value, ray bias, debug view, frame index, light count, bounces, accumulation state.
+- Lights (`ReSTIRGILights`): every active point, spot and directional light with intensity above 0, up to 64, found
+  once per frame. Colour is linear colour times intensity (and colour temperature) times pi. Spot cookies (2D) are
+  resampled into a 256x256 texture array, up to 8 distinct cookies. Rectangle lights and the environment aren't
+  evaluated yet.
 
-## Current behaviour (phase 0)
+## Estimate
 
-- One cosine-distributed ray per pixel from the visible surface, shaded at its hit.
-- No indirect light yet: `_IndirectDiffuseTexture` is black while ReSTIR GI is active.
-- Debug views (volume): the hit's diffuse colour, shading normal, distance and emission, drawn over the final image.
-  Misses show dark blue, hits on geometry without a material evaluator magenta.
+- Per pixel, one cosine-distributed path from the visible surface. With cosine sampling, the radiance it brings back
+  estimates the irradiance over pi that the lit shaders multiply by albedo (as with SH probes).
+- At each hit: the material's emission, plus the hit's diffuse albedo over pi times the direct irradiance of every
+  light. Each light that can reach the hit gets its own shadow ray. URP's raster formulas: inverse square with a smooth
+  window at the range, spot ramp `saturate(cos * x + y)^2` from the outer to the inner angle, the cookie projected over
+  the outer cone. Shadow rays use the shadow instance mask and pass through transmissive surfaces with their tint.
+- Hits are Lambertian: no specular lobe at the hit yet. `bounces` sets how many surfaces a path visits (1 by default);
+  later bounces are cosine sampled with the albedo as throughput.
+- No reuse and no denoiser yet.
+
+## Outputs and reference
+
+- Per camera (`ReSTIRGICamera`): `Radiance` (this frame's estimate, unexposed, alpha the first hit distance),
+  `Accumulation` and `Output` (exposed; published as `_IndirectDiffuseTexture`).
+- With `accumulate` on, `Output` is the running mean, restarted when the view, projection, lights, bounces or scene
+  transforms change. The camera records what last restarted it. This is the reference for measurements.
+- Debug views (volume): the hit's diffuse colour, shading normal, distance and emission, and the direct light at the
+  visible surface as the hits see it (albedo 1). Drawn over the final image. While one is shown, indirect diffuse is
+  black. Misses show dark blue, hits on geometry without a material evaluator magenta.
 
 ## Files
 
@@ -45,7 +65,11 @@ now; the plan and the numbers live in the KIY doc.
 - `Runtime/ReSTIRGIRegistration.cs`: registration and program declarations.
 - `Runtime/ReSTIRGILighting.cs`: activation, scene update, pass enqueueing.
 - `Runtime/ReSTIRGITracePass.cs`: constants and the trace dispatch.
+- `Runtime/ReSTIRGILights.cs`: the light list and cookie array.
+- `Runtime/ReSTIRGICamera.cs`: per-camera targets and the reference accumulation.
 - `Runtime/ReSTIRGIDebugPass.cs`: debug view blit.
 - `Shaders/Common.hlsl`: constants, surface reconstruction, random numbers, sampling.
-- `Shaders/HitDebug.hlsl`: the hit debug program.
+- `Shaders/Lights.hlsl`: light evaluation and shadow rays.
+- `Shaders/Sample.hlsl`: the GI estimate.
+- `Shaders/HitDebug.hlsl`: the debug view program.
 - `Tools~/`: measurement scripts (see its README).
