@@ -34,12 +34,12 @@ namespace Illusion.Rendering.PathTracing
             {
                 if (renderer.name != ProxyName || renderer.gameObject.hideFlags != HideFlags.HideAndDontSave || !renderer.sharedMaterial || renderer.sharedMaterial.shader != shader)
                     continue;
-                renderer.enabled = false;
+                renderer.forceRenderingOff = true;
                 var filter = renderer.GetComponent<MeshFilter>();
                 if (filter && filter.sharedMesh && filter.sharedMesh.name == ProxyName && filter.sharedMesh.hideFlags == HideFlags.HideAndDontSave)
-                    IllusionRenderingUtils.DestroyMesh(filter.sharedMesh);
-                CoreUtils.Destroy(renderer.sharedMaterial);
-                CoreUtils.Destroy(renderer.gameObject);
+                    IllusionRenderingUtils.DestroyDeferred(filter.sharedMesh);
+                IllusionRenderingUtils.DestroyDeferred(renderer.sharedMaterial);
+                IllusionRenderingUtils.DestroyDeferred(renderer.gameObject);
             }
             _mesh = new Mesh { name = ProxyName, hideFlags = HideFlags.HideAndDontSave };
             _mesh.vertices = new[] { new Vector3(-.5f, -.5f, 0), new Vector3(.5f, -.5f, 0), new Vector3(.5f, .5f, 0), new Vector3(-.5f, .5f, 0) };
@@ -92,10 +92,11 @@ namespace Illusion.Rendering.PathTracing
 
         private static void Destroy(Entry entry)
         {
-            if (entry.Object) entry.Object.SetActive(false);
+            // Hides the proxy until it is destroyed. Deactivating it would send messages, which OnValidate forbids.
+            if (entry.Renderer) entry.Renderer.forceRenderingOff = true;
             PathTracingInstanceTable.UnregisterUnsavedRenderer(entry.Renderer);
-            CoreUtils.Destroy(entry.Material);
-            CoreUtils.Destroy(entry.Object);
+            IllusionRenderingUtils.DestroyDeferred(entry.Material);
+            IllusionRenderingUtils.DestroyDeferred(entry.Object);
         }
 
         public void Dispose()
@@ -105,7 +106,7 @@ namespace Illusion.Rendering.PathTracing
             if (--_owners != 0) return;
             foreach (var entry in Entries.Values) Destroy(entry);
             Entries.Clear(); Active.Clear(); Stale.Clear();
-            IllusionRenderingUtils.DestroyMesh(_mesh); _mesh = null;
+            IllusionRenderingUtils.DestroyDeferred(_mesh); _mesh = null;
         }
     }
 }

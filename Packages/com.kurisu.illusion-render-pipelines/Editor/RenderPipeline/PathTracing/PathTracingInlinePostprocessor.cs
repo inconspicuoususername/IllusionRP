@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using Illusion.Rendering.PathTracing;
 using UnityEditor;
 using UnityEngine;
 
@@ -22,6 +23,9 @@ namespace Illusion.Rendering.Editor
 
         private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
         {
+            if (imported.Length > 0 || deleted.Length > 0)
+                PathTracingInlineResources.OnAssetsReimported();
+
             bool wasEnabled = PathTracingInlineGenerator.IsEnabled;
             if (imported.Any(IsRendererData) || deleted.Any(path => path.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)))
                 PathTracingInlineGenerator.InvalidateEnabled();

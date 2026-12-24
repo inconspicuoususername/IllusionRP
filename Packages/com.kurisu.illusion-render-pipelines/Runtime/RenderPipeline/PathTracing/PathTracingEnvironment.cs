@@ -365,7 +365,7 @@ namespace Illusion.Rendering.PathTracing
             CoreUtils.Destroy(_lightingMaterial);
             CoreUtils.Destroy(_sourceCube);
             CoreUtils.Destroy(_background);
-            IllusionRenderingUtils.DestroyMesh(_skyMesh);
+            IllusionRenderingUtils.DestroyDeferred(_skyMesh);
             CoreUtils.Destroy(Cube);
             CoreUtils.Destroy(ImportanceMap);
             CoreUtils.Destroy(RadianceMap);

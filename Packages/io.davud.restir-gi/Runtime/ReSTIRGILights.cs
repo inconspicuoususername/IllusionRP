@@ -79,7 +79,12 @@ namespace ReSTIRGI
             {
                 dimension = TextureDimension.Tex2DArray,
                 volumeDepth = MaxCookies
-            }) { name = "ReSTIRGICookies" };
+            })
+            {
+                name = "ReSTIRGICookies",
+                // Unity destroys unflagged textures on a scene load, while the renderer still holds this one.
+                hideFlags = HideFlags.HideAndDontSave
+            };
             Cookies.Create();
         }
 

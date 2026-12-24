@@ -42,7 +42,7 @@ namespace Illusion.Rendering
 
         public void Dispose()
         {
-            // pass
+            _copyDepthPass?.Dispose();
         }
     }
 }

@@ -120,7 +120,7 @@ namespace Illusion.Rendering.PathTracing.Vulkan
 
             public void Bind(CommandBuffer commandBuffer, int width, int height) => _program.Arm(commandBuffer, width, height);
 
-            public void Dispose() { }
+            public void Dispose() => _program?.Dispose();
         }
 
         // Instance custom index = table index, one geometry per sub-mesh, masks from the shadow casting mode, like the culling config of

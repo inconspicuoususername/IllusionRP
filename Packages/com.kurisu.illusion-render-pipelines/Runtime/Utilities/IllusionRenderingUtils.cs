@@ -9,18 +9,18 @@ namespace Illusion.Rendering
 {
     public static class IllusionRenderingUtils
     {
-        // Unity refuses DestroyImmediate on a Mesh inside OnValidate and render callbacks, so the editor defers it.
-        internal static void DestroyMesh(Mesh mesh)
+        // Unity refuses DestroyImmediate on a Mesh or GameObject inside OnValidate and render callbacks, so the editor defers it.
+        internal static void DestroyDeferred(UnityEngine.Object target)
         {
-            if (!mesh) return;
+            if (!target) return;
 #if UNITY_EDITOR
             if (!Application.isPlaying)
             {
-                UnityEditor.EditorApplication.delayCall += () => { if (mesh) UnityEngine.Object.DestroyImmediate(mesh); };
+                UnityEditor.EditorApplication.delayCall += () => { if (target) UnityEngine.Object.DestroyImmediate(target); };
                 return;
             }
 #endif
-            UnityEngine.Object.Destroy(mesh);
+            UnityEngine.Object.Destroy(target);
         }
 
         private static Mesh _triangleMesh;

@@ -20,6 +20,7 @@ namespace Illusion.Rendering.PathTracing.Vulkan
                 if (source != _source)
                 {
                     _source = source;
+                    _program?.Dispose();
                     _program = source?.Compute && source.RayGenSer
                         ? VulkanRTProgram.CreateCompute(source.RayGenSer.bytes, "InlineMain", VulkanPathTracing.Names)
                         : null;

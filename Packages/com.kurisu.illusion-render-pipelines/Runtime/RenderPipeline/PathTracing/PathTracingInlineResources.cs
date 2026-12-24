@@ -91,6 +91,12 @@ namespace Illusion.Rendering.PathTracing
 #if UNITY_EDITOR
         internal static bool Suspended { get; private set; }
 
+        private static bool s_AssetsReimported;
+
+        // Reimporting a model replaces the buffers of its meshes, or destroys the meshes, whether they're readable or not. The next
+        // frame checks every mesh once; doing that every frame would cost a render thread sync per frame.
+        internal static void OnAssetsReimported() => s_AssetsReimported = true;
+
         private static void OnPlayModeStateChanged(UnityEditor.PlayModeStateChange state)
         {
             if (state is UnityEditor.PlayModeStateChange.ExitingPlayMode or UnityEditor.PlayModeStateChange.ExitingEditMode)
@@ -260,19 +266,29 @@ namespace Illusion.Rendering.PathTracing
 
         public static void ReleaseBuffer(int slot, int frame) => Release(slot, frame);
 
-        // Only a readable mesh can be rewritten from script. Unity replaces its buffers when it is next uploaded, so it is uploaded
-        // here and registered again when the buffers or their size changed; the table would otherwise point at freed buffers.
+        // Registers a mesh again when its buffers or their size changed; the table would otherwise point at freed buffers. Outside of
+        // asset imports only a readable mesh can change: Unity replaces its buffers when it is next uploaded, so it is uploaded here.
         private static void RefreshMeshes(int frame)
         {
+            bool checkAll = false;
+#if UNITY_EDITOR
+            checkAll = s_AssetsReimported;
+            s_AssetsReimported = false;
+#endif
             s_ChangedMeshes.Clear();
             foreach (MeshEntry entry in s_Meshes.Values)
             {
                 Mesh mesh = entry.Mesh;
                 if (!mesh)
+                {
+                    // Its buffers are gone, and the table must not touch them again.
+                    if (checkAll && entry.Valid)
+                        s_ChangedMeshes.Add(entry);
                     continue;
+                }
                 // A mesh uploaded with markNoLongerReadable is compared once more: that upload may have replaced its buffers.
                 bool readable = mesh.isReadable;
-                if (!readable && !entry.Readable)
+                if (!readable && !entry.Readable && !checkAll)
                     continue;
                 entry.Readable = readable;
                 if (readable)
@@ -286,7 +302,7 @@ namespace Illusion.Rendering.PathTracing
             foreach (MeshEntry entry in s_ChangedMeshes)
             {
                 ReleaseEntries(entry, frame);
-                entry.Valid = Register(entry, frame);
+                entry.Valid = entry.Mesh && Register(entry, frame);
             }
             // The scene's geometry records hold the slots.
             if (s_ChangedMeshes.Count > 0)
