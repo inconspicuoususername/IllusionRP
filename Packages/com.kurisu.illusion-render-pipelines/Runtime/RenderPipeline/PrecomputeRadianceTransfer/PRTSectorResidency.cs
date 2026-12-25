@@ -7,12 +7,56 @@ namespace Illusion.Rendering.PRTGI
 {
     internal sealed class PRTSectorResidency : IDisposable
     {
+        /// <summary>
+        /// Reads an evicted sector's shadow cache back to the CPU. Unity discards a finished readback's data after one
+        /// frame, and residency is not updated every frame (PRT can be paused, or its camera may not render), so the
+        /// data is copied in the completion callback instead of being polled for later.
+        /// </summary>
+        private sealed class PendingEviction
+        {
+            private readonly AsyncGPUReadbackRequest _request;
+            private readonly uint _startFrame;
+            public PRTSectorResident Resident { get; }
+            public bool Finished { get; private set; }
+
+            /// <summary>The shadow cache per light, or null when the readback failed.</summary>
+            public Dictionary<EntityId, PRTWorldShadowCacheEntry[]> Cache { get; private set; }
+
+            public PendingEviction(PRTSectorResident resident)
+            {
+                Resident = resident;
+                _startFrame = PRTRelightFrame.Index;
+                _request = AsyncGPUReadback.Request(resident.Lighting.ShadowCacheBuffer, OnReadback);
+            }
+
+            private void OnReadback(AsyncGPUReadbackRequest request)
+            {
+                if (!request.hasError) Cache = Resident.Lighting.SaveCache(request);
+                Finished = true;
+            }
+
+            /// <summary>Returns whether the eviction has finished, waiting for it once it is overdue.</summary>
+            public bool Poll()
+            {
+                if (!Finished && PRTRelightFrame.Index - _startFrame >= EvictionPatience) Wait();
+                return Finished;
+            }
+
+            public void Wait()
+            {
+                if (Finished) return;
+                _request.WaitForCompletion();
+                // Without a callback by now there is no data to save; the eviction must still finish.
+                Finished = true;
+            }
+        }
+
         private readonly PRTProbeVolumeAsset _asset;
         private readonly Dictionary<int, PRTSectorResident> _residents = new();
         private readonly Dictionary<int, Dictionary<EntityId, PRTWorldShadowCacheEntry[]>> _saved = new();
         private readonly List<PRTSectorResident> _completed = new();
         private const uint EvictionPatience = 4;
-        private readonly List<(PRTSectorResident resident, AsyncGPUReadbackRequest request, uint frame)> _evictions = new();
+        private readonly List<PendingEviction> _evictions = new();
         private readonly HashSet<int> _protected = new();
         private int _reserved = -1;
         public long Bytes { get; private set; }
@@ -28,12 +72,10 @@ namespace Illusion.Rendering.PRTGI
             // Edit Mode can leave readbacks pending indefinitely; a late eviction waits so the budget cannot deadlock.
             for (int i = _evictions.Count - 1; i >= 0; i--)
             {
-                var (evicted, request, frame) = _evictions[i];
-                request.Update();
-                if (!request.done && PRTRelightFrame.Index - frame < EvictionPatience) continue;
-                if (!request.done) request.WaitForCompletion();
+                var eviction = _evictions[i];
+                if (!eviction.Poll()) continue;
                 _evictions.RemoveAt(i);
-                CompleteEviction(evicted, request);
+                CompleteEviction(eviction);
             }
             foreach (var resident in _completed)
             {
@@ -47,15 +89,13 @@ namespace Illusion.Rendering.PRTGI
             if (_reserved != near && _reserved != background) _reserved = -1;
             UploadedBytes = 0;
             Pressure = null;
-            foreach (var resident in _residents.Values)
-                if (resident.ReadbackFailed) Pressure = $"Sector {resident.Index} shadow preservation failed; resident retained.";
             long retiring = 0;
             foreach (var resident in _residents.Values) if (resident.Evicting) retiring += resident.Bytes;
             while (Bytes - retiring > budget)
             {
                 PRTSectorResident oldest = null;
                 foreach (var candidate in _residents.Values)
-                    if (!candidate.Evicting && !candidate.ReadbackFailed && !_protected.Contains(candidate.Index) &&
+                    if (!candidate.Evicting && !_protected.Contains(candidate.Index) &&
                         (oldest == null || candidate.LastUsed < oldest.LastUsed)) oldest = candidate;
                 if (oldest == null) break;
                 Evict(oldest);
@@ -119,7 +159,7 @@ namespace Illusion.Rendering.PRTGI
             PRTSectorResident oldest = null, displaced = null;
             foreach (var candidate in _residents.Values)
             {
-                if (candidate.Evicting || candidate.ReadbackFailed || candidate.Index == requester) continue;
+                if (candidate.Evicting || candidate.Index == requester) continue;
                 if (!_protected.Contains(candidate.Index))
                 {
                     if (oldest == null || candidate.LastUsed < oldest.LastUsed) oldest = candidate;
@@ -131,33 +171,25 @@ namespace Illusion.Rendering.PRTGI
 
         private void Evict(PRTSectorResident resident)
         {
-            if (resident.ReadbackFailed)
-            {
-                Pressure = $"Sector {resident.Index} shadow preservation failed; resident retained.";
-                return;
-            }
             resident.Evicting = true;
             if (!resident.Ready) { _completed.Add(resident); return; }
             // An evicting sector is never relit again, so its cache holds the last frame's writes.
-            _evictions.Add((resident, AsyncGPUReadback.Request(resident.Lighting.ShadowCacheBuffer), PRTRelightFrame.Index));
+            _evictions.Add(new PendingEviction(resident));
         }
 
-        private void CompleteEviction(PRTSectorResident resident, AsyncGPUReadbackRequest request)
+        private void CompleteEviction(PendingEviction eviction)
         {
-            if (request.hasError)
-            {
-                resident.Evicting = false;
-                resident.ReadbackFailed = true;
-                Pressure = $"Sector {resident.Index} shadow preservation failed; resident retained.";
-                return;
-            }
-            _saved[resident.Index] = resident.Lighting.SaveCache(request);
+            var resident = eviction.Resident;
+            // A failed readback only costs cached visibility, which relighting rebuilds from the shadow maps. Keeping
+            // the sector instead would block it, and the background sectors queued behind it, for good.
+            if (eviction.Cache != null) _saved[resident.Index] = eviction.Cache;
+            else IllusionLog.Warning($"PRT: Shadow cache readback failed for sector {resident.Index}; its cached shadows are lost.");
             _completed.Add(resident);
         }
 
         public void Dispose()
         {
-            foreach (var (_, request, _) in _evictions) request.WaitForCompletion();
+            foreach (var eviction in _evictions) eviction.Wait();
             foreach (var resident in _residents.Values) resident.Dispose();
             _residents.Clear(); _saved.Clear(); _completed.Clear(); _evictions.Clear();
         }

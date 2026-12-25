@@ -24,7 +24,7 @@ namespace Illusion.Rendering.PRTGI
         internal uint FaceOffset;
         internal uint FaceCount;
         internal uint Padding;
-        internal uint Flags;
+        internal PRTLightFlags Flags;
 
         /// <summary>
         /// Farthest distance from the light's position that it can light. A rectangle's range starts at its surface.
@@ -36,6 +36,14 @@ namespace Illusion.Rendering.PRTGI
         /// </summary>
         internal readonly bool Reaches(Bounds bounds) =>
             PositionType.w == PRTWorldLightType.Directional || bounds.SqrDistance(PositionType) <= Reach * Reach;
+        
+        [Flags]
+        internal enum PRTLightFlags : uint
+        {
+            None,
+            DoShadowing = 1 << 0,
+            UsingRenderingLayers = 1 << 2,
+        }
     }
 
     // Values of PRTWorldLightGpu.PositionType.w, matching PRT_WORLD_LIGHT_* in WorldLighting.hlsl.
@@ -107,6 +115,7 @@ namespace Illusion.Rendering.PRTGI
         internal BufferHandle StatsHandle;
         internal TextureHandle MainShadowTexture;
         internal TextureHandle AdditionalShadowTexture;
+        internal TextureHandle AreaLightShadowTexture;
         internal uint LightCount;
         internal uint SurfelCount;
         internal uint PreviewCacheOffset;

@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
+using Illusion.Rendering.AreaLights;
 using Illusion.Rendering.Shadows;
 using UnityEngine;
 using UnityEngine.Rendering;
@@ -21,9 +24,12 @@ namespace Illusion.Rendering.PRTGI
             var lightData = frameData.Get<UniversalLightData>();
             var resources = frameData.Get<UniversalResourceData>();
             var shadowData = frameData.Get<UniversalShadowData>();
+            var areaShadowData = frameData.Get<AreaLightFrameData>();
+            
             int visibleIndex = -1;
             for (int i = 0; i < lightData.visibleLights.Length; i++)
                 if (lightData.visibleLights[i].light == light.Source) { visibleIndex = i; break; }
+            
             if (visibleIndex < 0) return;
             if (visibleIndex == lightData.mainLightIndex && resources.mainShadowsTexture.IsValid())
             {
@@ -46,6 +52,91 @@ namespace Illusion.Rendering.PRTGI
                     }
                     output.Add(face);
                 }
+            }
+            else if (areaShadowData.ShadowAtlas.IsValid() && lightData.visibleLights[visibleIndex].light.type == LightType.Rectangle)
+            {
+                var atlas = areaShadowData.Atlas;
+                HDShadowRequest? request = null;
+
+                for (int i = 0; i < areaShadowData.ShadowRequestCount; i++)
+                {
+                    var req = areaShadowData.ShadowRequests[i];
+                    if (req.lightIndex == visibleIndex)
+                    {
+                        request = req;
+                        break;
+                    }
+                }
+                
+                if (request == null)
+                {
+                    // Debug.LogWarning($"Area light shadow request not found for index ${visibleIndex}");
+                    return;
+                }
+
+                if (!atlas.HasBlurredEVSM())
+                {
+                    Debug.LogWarning("Atlas does not have blurredEVSM (high quality). PRT will not render indirect shadows.");
+                    return;
+                }
+
+                var shadowRequest = request.Value;
+                var atlasTileViewport = shadowRequest.dynamicAtlasViewport;
+
+                var tileOffsetX =
+                    atlasTileViewport.x;
+                var tileOffsetY =
+                    atlasTileViewport.y;
+
+                var tileW = atlasTileViewport.width;
+                var tileH = atlasTileViewport.height;
+
+                var tileRectInset = (1 + Math.Min(4, shadowRequest.evsmParams.w) * 4.0f);
+
+                var atlasWidth = areaShadowData.Atlas.width;
+                var atlasHeight = areaShadowData.Atlas.height;
+                
+                // create shadow transform
+                var tileScaleFactorX = atlasTileViewport.width / atlasWidth;
+                var tileScaleFactorY = atlasTileViewport.height / atlasHeight;
+
+                var tileOffsetFactorX = atlasTileViewport.x / atlasWidth;
+                var tileOffsetFactorY =  atlasTileViewport.y / atlasHeight;
+
+                var remapCoef = 0.5f; //coef that remaps -1..1 to 0..1
+
+                var ndcTile = Matrix4x4.TRS(
+                    new Vector3(remapCoef, remapCoef, 0),
+                    Quaternion.identity,
+                    new Vector3(remapCoef, remapCoef, 1)
+                );
+                
+                // transform rotate scale mat4
+                var tileAtlas = Matrix4x4.TRS(
+                    new Vector3(tileOffsetFactorX, tileOffsetFactorY, 0),
+                    Quaternion.identity,
+                    new Vector3(tileScaleFactorX, tileScaleFactorY, 1)
+                );
+                
+                var split = shadowRequest.cullingSplit;
+                var gpuProjection = HDShadowUtils.GetGPUProjectionMatrix(
+                    split.projection, invertY: false, reverseZ: SystemInfo.usesReversedZBuffer);
+                var view = split.view;
+                
+                var shadowFace = new PRTShadowFaceGpu
+                {
+                    WorldToShadow = tileAtlas * ndcTile * gpuProjection * view,
+                    AtlasRect = new Vector4(
+                        (tileOffsetX + tileRectInset) / atlasWidth, 
+                        (tileOffsetY + tileRectInset) / atlasHeight,
+                        (tileOffsetX + tileW - tileRectInset  * 0.5f) / atlasWidth, 
+                        (tileOffsetY + tileH - tileRectInset  * 0.5f) / atlasHeight
+                    ),
+                    Sphere =  new Vector4(0, 0, 0, -1), 
+                    Source = 3, 
+                    Face = 0
+                };
+                output.Add(shadowFace);
             }
             else if (resources.additionalShadowsTexture.IsValid())
             {

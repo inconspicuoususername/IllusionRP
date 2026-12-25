@@ -24,7 +24,6 @@ namespace Illusion.Rendering.PRTGI
         public PRTRelightWorldLighting Lighting { get; }
         public bool Ready { get; private set; }
         public bool Evicting { get; internal set; }
-        public bool ReadbackFailed { get; internal set; }
         public bool Disposed { get; private set; }
         public uint LastUsed { get; set; }
         public bool Relit { get; set; }

@@ -49,6 +49,7 @@ RWStructuredBuffer<uint> _PRTWorldShadowCache;
 RWStructuredBuffer<uint> _PRTWorldLightingStats;
 Texture2D<float> _PRTWorldMainShadows;
 Texture2D<float> _PRTWorldAdditionalShadows;
+Texture2D<float> _PRTWorldAreaLightShadows;
 uint _PRTWorldLightCount;
 uint _PRTWorldSurfelCount;
 uint _PRTWorldStatsEnabled;
@@ -76,8 +77,12 @@ bool PRTWorldSampleFace(PRTWorldShadowFace face, float3 positionWS, float3 norma
         return false;
     if (face.source == 1)
         visibility = _PRTWorldMainShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
-    else
+    else if (face.source == 2)
         visibility = _PRTWorldAdditionalShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+    else if (face.source == 3)
+        visibility = 0.0f;
+    else
+        visibility = FLT_INF;
     return isfinite(visibility);
 }
 
@@ -108,9 +113,9 @@ float PRTWorldVisibility(PRTWorldLight light, uint surfelIndex, float3 positionW
 
 // Diffuse light from a rectangle, without shadows, cookies or barn doors. Matches the Lambert diffuse of
 // EvaluateBSDF_Area in AreaLightEvaluation.hlsl, so bounced and direct light agree in brightness.
-float3 EvaluatePRTWorldRectangle(PRTWorldLight light, float3 position, float3 normal)
+float3 EvaluatePRTWorldRectangle(PRTWorldLight light, float3 toLight, float3 normal)
 {
-    float3 toLight = light.positionType.xyz - position;
+    // float3 toLight = light.positionType.xyz - position;
     // The light only shines along its forward axis; directionRange.xyz points the other way.
     if (dot(toLight, light.directionRange.xyz) <= 0) return 0;
 
@@ -143,27 +148,36 @@ float3 EvaluatePRTWorldLighting(float3 position, float3 normal, uint renderingLa
     {
         PRTWorldLight light = _PRTWorldLights[i];
         if ((objectLayerMask & light.objectLayers) == 0) continue;
+        
         if ((light.flags & 4u) != 0 && (renderingLayerMask & light.renderingLayers) == 0) continue;
-        if (light.positionType.w == PRT_WORLD_LIGHT_RECTANGLE)
-        {
-            lighting += EvaluatePRTWorldRectangle(light, position, normal);
-            continue;
-        }
+        
+        float3 lightingIn;
+        
         bool directional = light.positionType.w == PRT_WORLD_LIGHT_DIRECTIONAL;
         float3 lightVector = directional ? light.directionRange.xyz : light.positionType.xyz - position;
         float distanceSqr = max(dot(lightVector, lightVector), HALF_MIN_SQRT);
-        float3 direction = lightVector * rsqrt(distanceSqr);
-        float attenuation = directional ? 1 : DistanceAttenuation(distanceSqr, light.attenuation.xy);
-        if (light.positionType.w == PRT_WORLD_LIGHT_SPOT) attenuation *= AngleAttenuation(light.directionRange.xyz, direction, light.attenuation.zw);
-        float cosine = saturate(dot(normal, direction));
-        if (cosine <= 0 || attenuation <= 0) continue;
+        
+        if (light.positionType.w == PRT_WORLD_LIGHT_RECTANGLE)
+        {
+            lightingIn = EvaluatePRTWorldRectangle(light, lightVector, normal);
+        } else
+        {
+            float3 direction = lightVector * rsqrt(distanceSqr);
+            float attenuation = directional ? 1 : DistanceAttenuation(distanceSqr, light.attenuation.xy);
+            if (light.positionType.w == PRT_WORLD_LIGHT_SPOT) attenuation *= AngleAttenuation(light.directionRange.xyz, direction, light.attenuation.zw);
+            float cosine = saturate(dot(normal, direction));
+            if (cosine <= 0 || attenuation <= 0) continue;
+            lightingIn = light.colorShadowStrength.rgb * (cosine * attenuation);
+        }
+        
         float visibility = 1;
         if ((light.flags & 1u) != 0)
         {
             visibility = PRTWorldVisibility(light, surfelIndex, position, normal, sqrt(distanceSqr));
             visibility = lerp(1, visibility, saturate(light.colorShadowStrength.w));
         }
-        lighting += light.colorShadowStrength.rgb * (cosine * attenuation * visibility);
+        
+        lighting += lightingIn * visibility;
     }
     return lighting;
 }

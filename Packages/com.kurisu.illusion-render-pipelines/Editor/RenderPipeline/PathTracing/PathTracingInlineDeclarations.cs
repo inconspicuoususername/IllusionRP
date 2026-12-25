@@ -20,13 +20,6 @@ namespace Illusion.Rendering.Editor
             return declared;
         }
 
-        // The packages the declared consumers live in ("Packages/<name>/"), whose shader sources go into the regeneration key.
-        public static IEnumerable<string> SourceRoots(IEnumerable<PathTracingInlineProgramAttribute> declared)
-        {
-            return declared.Select(d => d.Consumer.Split('/')).Where(parts => parts.Length > 2 && parts[0] == "Packages")
-                .Select(parts => parts[0] + "/" + parts[1] + "/").Distinct();
-        }
-
         // Changes whenever a declaration does, so the generator doesn't reuse programs from before.
         public static string Key(IEnumerable<PathTracingInlineProgramAttribute> declared)
         {

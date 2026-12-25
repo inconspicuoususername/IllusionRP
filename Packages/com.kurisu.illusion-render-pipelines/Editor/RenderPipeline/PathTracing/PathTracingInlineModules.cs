@@ -17,7 +17,21 @@ namespace Illusion.Rendering.Editor
         private const string Shaders = "Packages/com.kurisu.illusion-render-pipelines/Shaders/";
         private const string Version = "material-modules-1";
 
-        internal const string TableInclude = "#include \"" + Library + "PathTracing/Inline/PathTracingInlineTable.hlsl\"\n";
+        private const string Table = Library + "PathTracing/Inline/PathTracingInlineTable.hlsl";
+        private const string Traversal = Library + "PathTracing/Inline/PathTracingInlineTraversal.hlsl";
+        private const string NvidiaExtensions = "Packages/com.kurisu.unityrhi/ShaderLibrary/NVAPI/nvHLSLExtns.h";
+
+        // The files that hold the built-in programs' entry points.
+        private const string PerformanceSamples = Library + "RayTracedGlobalIllumination/RayTracedGIInlineInitialSamples.hlsl";
+        private const string QualitySamples = Shaders + "RayTracedGlobalIllumination/RayTracedGIInitialSamplesQuality.hlsl";
+        private const string RadianceCacheUpdate = Shaders + "RayTracedGlobalIllumination/RayTracedGIRadianceCacheUpdate.hlsl";
+        private const string Reference = Shaders + "PathTracing/PathTracing.hlsl";
+        private const string Build = Shaders + "PathTracing/PathTracingBuild.hlsl";
+        private const string Fill = Shaders + "PathTracing/PathTracingFill.hlsl";
+        private const string Resampling = Library + "RayTracedGlobalIllumination/RayTracedGIInlineResampling.hlsl";
+        private const string PRTBake = Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl";
+
+        internal const string TableInclude = "#include \"" + Table + "\"\n";
 
         // Callables have no hit intrinsics: the inline macros read the hit state the raygen passes in.
         private const string LoadCallState = "g_PathTracingInline = call.state;\n" +
@@ -49,12 +63,15 @@ namespace Illusion.Rendering.Editor
         {
             string toolchain = DxcCompiler.ToolchainVersion + (vulkan ? "-vulkan-callables-1" : "");
             var declared = PathTracingInlineDeclarations.All();
-            string sources = string.Concat(new[] { Library, Shaders }.Concat(PathTracingInlineDeclarations.SourceRoots(declared))
-                .SelectMany(root => Directory.EnumerateFiles(FileUtil.GetPhysicalPath(root), "*.*", SearchOption.AllDirectories))
-                .Where(p => p.EndsWith(".hlsl", StringComparison.Ordinal) || p.EndsWith(".hlsli", StringComparison.Ordinal) || p.EndsWith(".h", StringComparison.Ordinal))
-                .OrderBy(p => p, StringComparer.Ordinal).Select(File.ReadAllText));
+            var sourceRoots = new List<string>
+            {
+                PathTracingInlineGenerator.PreludeInclude, Table, Traversal, PerformanceSamples, QualitySamples, RadianceCacheUpdate, Reference, Build, Fill, Resampling
+            };
+            sourceRoots.Add(vulkan ? PRTBake : NvidiaExtensions);
+            sourceRoots.AddRange(declared.Select(d => d.Consumer));
+            var sources = new PathTracingInlineSources(sourceRoots);
             string key = Hash128.Compute(Version + rulesVersion + toolchain + string.Join(" ", arguments) + shared +
-                string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath) +
+                string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources.Contents + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath) +
                 PathTracingInlineDeclarations.Key(declared)).ToString();
             var shading = new[] { registry.Performance, registry.Quality, registry.CacheUpdate, registry.Reference, registry.Build, registry.Fill };
             if (vulkan) shading = shading.Concat(new[] { registry.PRTBakeCapture, registry.PRTBakePlacement }).ToArray();
@@ -127,21 +144,19 @@ namespace Illusion.Rendering.Editor
                     "g_PathTracingInlineMaterialBase = g_PathTracingInlineGeometry.materialData;\n" +
                     "return PathTracingInlineEvaluateAnyHit(evaluator, payload, attributes); }\n", native16);
             }
-            registry.Performance = Program("InlinePerformance", Library + "RayTracedGlobalIllumination/RayTracedGIInlineInitialSamples.hlsl", "RayTracedGIInitialSamples");
-            registry.Quality = Program("InlineQuality", Shaders + "RayTracedGlobalIllumination/RayTracedGIInitialSamplesQuality.hlsl", "RayGen_InitialSamples", true);
-            registry.CacheUpdate = Program("InlineCacheUpdate", Shaders + "RayTracedGlobalIllumination/RayTracedGIRadianceCacheUpdate.hlsl", "RayGen_RadianceCacheUpdate", true);
-            registry.Reference = Program("InlineReference", Shaders + "PathTracing/PathTracing.hlsl", "RayGen_REF");
-            registry.Build = Program("InlineBuild", Shaders + "PathTracing/PathTracingBuild.hlsl", "RayGen_BUILD");
-            registry.Fill = Program("InlineFill", Shaders + "PathTracing/PathTracingFill.hlsl", "RayGen_FILL");
-            string resampling = Library + "RayTracedGlobalIllumination/RayTracedGIInlineResampling.hlsl";
-            registry.TemporalResampling = Program("InlineTemporalResampling", resampling, "RayTracedGITemporalResamplingPixel", materialModules: false);
-            registry.SpatialResampling = Program("InlineSpatialResampling", resampling, "RayTracedGISpatialResamplingPixel", materialModules: false);
-            registry.FinalShading = Program("InlineFinalShading", resampling, "RayTracedGIFinalShadingPixel", materialModules: false);
+            registry.Performance = Program("InlinePerformance", PerformanceSamples, "RayTracedGIInitialSamples");
+            registry.Quality = Program("InlineQuality", QualitySamples, "RayGen_InitialSamples", true);
+            registry.CacheUpdate = Program("InlineCacheUpdate", RadianceCacheUpdate, "RayGen_RadianceCacheUpdate", true);
+            registry.Reference = Program("InlineReference", Reference, "RayGen_REF");
+            registry.Build = Program("InlineBuild", Build, "RayGen_BUILD");
+            registry.Fill = Program("InlineFill", Fill, "RayGen_FILL");
+            registry.TemporalResampling = Program("InlineTemporalResampling", Resampling, "RayTracedGITemporalResamplingPixel", materialModules: false);
+            registry.SpatialResampling = Program("InlineSpatialResampling", Resampling, "RayTracedGISpatialResamplingPixel", materialModules: false);
+            registry.FinalShading = Program("InlineFinalShading", Resampling, "RayTracedGIFinalShadingPixel", materialModules: false);
             if (vulkan)
             {
-                const string bake = Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl";
-                registry.PRTBakeCapture = Program("InlinePRTBakeCapture", bake, "PRTBakeCapture");
-                registry.PRTBakePlacement = Program("InlinePRTBakePlacement", bake, "PRTBakePlacement");
+                registry.PRTBakeCapture = Program("InlinePRTBakeCapture", PRTBake, "PRTBakeCapture");
+                registry.PRTBakePlacement = Program("InlinePRTBakePlacement", PRTBake, "PRTBakePlacement");
             }
             registry.Declared = declared.Select(d => new PathTracingInlineRegistry.DeclaredProgram
             {
@@ -298,15 +313,16 @@ namespace Illusion.Rendering.Editor
 
             PathTracingInlineProgram Program(string name, string consumer, string entry, bool native16 = false, bool materialModules = true)
             {
+                if (!sources.Contains(consumer)) throw new InvalidOperationException($"'{consumer}' is missing from the regeneration key's source roots.");
                 string body = preprocess(consumer, "#define ILLUSION_INLINE_MODULES 1\n");
                 if (body == null) throw new InvalidOperationException($"Could not preprocess {name}.");
                 body = string.Join("\n", body.Split('\n').Where(l => !l.TrimStart().StartsWith("#pragma", StringComparison.Ordinal)));
                 string source = "#define NV_SHADER_EXTN_SLOT u7\n#define NV_HITOBJECT_USE_MACRO_API 1\n" +
-                    "#include \"Packages/com.kurisu.unityrhi/ShaderLibrary/NVAPI/nvHLSLExtns.h\"\n" + prelude +
-                    "#include \"" + Library + "PathTracing/Inline/PathTracingInlineTraversal.hlsl\"\n" + body + TableInclude +
+                    "#include \"" + NvidiaExtensions + "\"\n" + prelude +
+                    "#include \"" + Traversal + "\"\n" + body + TableInclude +
                     "[shader(\"raygeneration\")] void InlineMain() { if (_ScreenParams.x < 0) return; uint2 pixel = DispatchRaysIndex().xy; " + entry + "(pixel); }\n";
                 if (vulkan)
-                    source = prelude + "#include \"" + Library + "PathTracing/Inline/PathTracingInlineTraversal.hlsl\"\n" + body + TableInclude +
+                    source = prelude + "#include \"" + Traversal + "\"\n" + body + TableInclude +
                         "cbuffer PathTracingInlineDispatch { uint4 _PathTracingInlineDispatchSize; };\n" +
                         "[shader(\"raygeneration\")] void InlineMain() { uint2 pixel = DispatchRaysIndex().xy; " +
                         "if (_ScreenParams.x < 0 || any(pixel >= _PathTracingInlineDispatchSize.xy)) return; " + entry + "(pixel); }\n";

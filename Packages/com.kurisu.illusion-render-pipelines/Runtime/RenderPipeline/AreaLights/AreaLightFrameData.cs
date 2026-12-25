@@ -13,6 +13,8 @@ namespace Illusion.Rendering.AreaLights
         internal AreaLightShadowAtlas Atlas;
 
         public int ShadowRequestCount;
+        
+        internal HDShadowRequest[] ShadowRequests;
 
         public override void Reset()
         {

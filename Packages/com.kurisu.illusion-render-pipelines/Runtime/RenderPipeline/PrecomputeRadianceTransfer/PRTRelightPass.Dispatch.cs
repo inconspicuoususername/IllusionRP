@@ -52,6 +52,7 @@ namespace Illusion.Rendering.PRTGI
                 builder.UseBuffer(lighting.StatsHandle, AccessFlags.ReadWrite);
                 builder.UseTexture(lighting.MainShadowTexture, AccessFlags.Read);
                 builder.UseTexture(lighting.AdditionalShadowTexture, AccessFlags.Read);
+                builder.UseTexture(lighting.AreaLightShadowTexture, AccessFlags.Read);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (BrickData pass, UnsafeGraphContext context) =>
                 {

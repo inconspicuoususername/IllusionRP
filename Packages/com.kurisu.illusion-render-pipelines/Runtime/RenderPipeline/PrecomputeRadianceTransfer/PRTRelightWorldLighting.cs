@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Illusion.Rendering.AreaLights;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.RenderGraphModule;
@@ -130,6 +131,7 @@ namespace Illusion.Rendering.PRTGI
                 lights[i] = light.Gpu;
             }
             var resources = frameData.Get<UniversalResourceData>();
+            var areaLightResource = frameData.Get<AreaLightFrameData>();
             var result = new PRTWorldLightingResources
             {
                 LightBuffer = _lights, ShadowCacheBuffer = ShadowCacheBuffer,
@@ -138,6 +140,7 @@ namespace Illusion.Rendering.PRTGI
                 ShadowFaceHandle = graph.ImportBuffer(_shadowFaces), StatsHandle = graph.ImportBuffer(StatsBuffer),
                 MainShadowTexture = resources.mainShadowsTexture.IsValid() ? resources.mainShadowsTexture : graph.defaultResources.defaultShadowTexture,
                 AdditionalShadowTexture = resources.additionalShadowsTexture.IsValid() ? resources.additionalShadowsTexture : graph.defaultResources.defaultShadowTexture,
+                AreaLightShadowTexture = areaLightResource.ShadowAtlas.IsValid() ? areaLightResource.ShadowAtlas : graph.defaultResources.defaultShadowTexture,
                 LightCount = (uint)Active.Lights.Length, SurfelCount = (uint)_surfelCount,
                 PreviewCacheOffset = PreviewCacheOffset, CollectStats = CollectStats
             };
@@ -168,6 +171,7 @@ namespace Illusion.Rendering.PRTGI
             cmd.SetComputeBufferParam(shader, kernel, "_PRTWorldLightingStats", resources.StatsBuffer);
             cmd.SetComputeTextureParam(shader, kernel, "_PRTWorldMainShadows", resources.MainShadowTexture);
             cmd.SetComputeTextureParam(shader, kernel, "_PRTWorldAdditionalShadows", resources.AdditionalShadowTexture);
+            cmd.SetComputeTextureParam(shader, kernel, "_PRTWorldAreaLightShadows", resources.AreaLightShadowTexture);
             cmd.SetComputeIntParam(shader, "_PRTWorldLightCount", (int)resources.LightCount);
             cmd.SetComputeIntParam(shader, "_PRTWorldSurfelCount", (int)resources.SurfelCount);
             cmd.SetComputeIntParam(shader, "_PRTWorldStatsEnabled", resources.CollectStats ? 1 : 0);

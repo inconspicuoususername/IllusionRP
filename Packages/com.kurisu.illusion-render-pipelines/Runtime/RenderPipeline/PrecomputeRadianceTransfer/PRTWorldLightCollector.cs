@@ -26,7 +26,7 @@ namespace Illusion.Rendering.PRTGI
                 if (!light.isActiveAndEnabled || !light.gameObject.scene.IsValid()) continue;
                 if (light.type == LightType.Rectangle)
                 {
-                    if (TryCaptureRectangle(light, useLayers, out var rectangle) && rectangle.Gpu.Reaches(bounds))
+                    if (TryCaptureRectangle(light, enableShadows, useLayers, out var rectangle) && rectangle.Gpu.Reaches(bounds))
                         lights.Add(rectangle);
                     continue;
                 }
@@ -64,7 +64,7 @@ namespace Illusion.Rendering.PRTGI
                     DepthBias = (hasData && !additional.usePipelineSettings ? light.shadowBias : pipeline.shadowDepthBias) * biasScale,
                     NormalBias = (hasData && !additional.usePipelineSettings ? light.shadowNormalBias : pipeline.shadowNormalBias) * biasScale,
                     SpotAngle = light.spotAngle,
-                    CastsShadows = enableShadows && light.shadows != LightShadows.None && light.shadowStrength > 0,
+                    CastsShadows = ShouldUseShadows(light, enableShadows),
                     Gpu = new PRTWorldLightGpu
                     {
                         PositionType = new Vector4(position.x, position.y, position.z, Type(light.type)),
@@ -73,8 +73,7 @@ namespace Illusion.Rendering.PRTGI
                         Attenuation = attenuation,
                         RenderingLayers = renderingLayers,
                         ObjectLayers = unchecked((uint)light.cullingMask),
-                        Flags = (enableShadows && light.shadows != LightShadows.None && light.shadowStrength > 0 ? 1u : 0u)
-                            | (useLayers ? 4u : 0u)
+                        Flags = GetFlags(light, enableShadows, useLayers)
                     }
                 });
             }
@@ -85,7 +84,7 @@ namespace Illusion.Rendering.PRTGI
                 var id = item.LightId;
                 int shadowHash = HashCode.Combine(fragmentBias, item.LocalToWorld, item.ShadowLayers,
                     item.Gpu.ObjectLayers, item.ShadowNear, item.DepthBias, item.NormalBias,
-                    HashCode.Combine(item.Gpu.PositionType.w, item.SpotAngle, item.Gpu.DirectionRange.w, item.CastsShadows));
+                    HashCode.Combine(item.Gpu.PositionType.w, item.SpotAngle, item.Gpu.DirectionRange.w, item.CastsShadows, item.Gpu.RightHalfWidth.w, item.Gpu.UpHalfHeight.w));
                 if (!_epochs.TryGetValue(id, out var previous) || previous.hash != shadowHash)
                 {
                     // Cached visibility stores 24 epoch bits and reserves 0 for empty entries.
@@ -106,7 +105,7 @@ namespace Illusion.Rendering.PRTGI
         /// shadows live in a separate per-camera atlas. Barn doors are ignored as well.
         /// </summary>
         /// <returns>False when the light adds no diffuse light.</returns>
-        private bool TryCaptureRectangle(Light light, bool useLayers, out PRTWorldLightSnapshot snapshot)
+        private bool TryCaptureRectangle(Light light, bool enableShadows, bool useLayers, out PRTWorldLightSnapshot snapshot)
         {
             snapshot = default;
             bool hasAreaData = light.TryGetComponent(out IllusionAdditionalLightData areaData);
@@ -133,19 +132,26 @@ namespace Illusion.Rendering.PRTGI
                 Source = light,
                 LightId = light.GetEntityId(),
                 LocalToWorld = Matrix4x4.TRS(position, transform.rotation, Vector3.one),
+                CastsShadows = ShouldUseShadows(light, enableShadows),
                 Gpu = new PRTWorldLightGpu
                 {
                     PositionType = new Vector4(position.x, position.y, position.z, PRTWorldLightType.Rectangle),
                     DirectionRange = new Vector4(direction.x, direction.y, direction.z, light.range),
-                    ColorShadowStrength = new Vector4(color.r, color.g, color.b, 0),
+                    ColorShadowStrength = new Vector4(color.r, color.g, color.b, areaData.shadowDimmer),
                     Attenuation = new Vector4(rangeScale, rangeBias, 0, 0),
                     RightHalfWidth = new Vector4(right.x, right.y, right.z, halfSize.x),
                     UpHalfHeight = new Vector4(up.x, up.y, up.z, halfSize.y),
                     RenderingLayers = renderingLayers,
                     ObjectLayers = unchecked((uint)light.cullingMask),
-                    Flags = useLayers ? 4u : 0u
-                }
+                    Flags = GetFlags(light, enableShadows, useLayers)
+                },
             };
+
+            if (hasAreaData)
+            {
+                snapshot.ShadowNear = areaData.shadowNearPlane;
+                snapshot.SpotAngle = areaData.areaLightShadowCone;
+            }
             return true;
         }
 
@@ -153,8 +159,23 @@ namespace Illusion.Rendering.PRTGI
         {
             LightType.Directional => PRTWorldLightType.Directional,
             LightType.Point => PRTWorldLightType.Point,
-            _ => PRTWorldLightType.Spot
+            LightType.Spot => PRTWorldLightType.Spot,
+            LightType.Rectangle => PRTWorldLightType.Rectangle,
+            _ => throw new ArgumentOutOfRangeException($"Attempted to use light of unknown type, {nameof(type)}", type, null)
         };
+
+        private static PRTWorldLightGpu.PRTLightFlags GetFlags(Light light, bool enableShadows, bool useLayers)
+        {
+            return (enableShadows && light.shadows != LightShadows.None && light.shadowStrength > 0
+                       ? PRTWorldLightGpu.PRTLightFlags.DoShadowing
+                       : 0u)
+                   | (useLayers ? PRTWorldLightGpu.PRTLightFlags.UsingRenderingLayers : 0u);
+        }
+
+        private static bool ShouldUseShadows(Light light, bool enableShadows)
+        {
+            return enableShadows && light.shadows != LightShadows.None && light.shadowStrength > 0;
+        }
 
         private static Color FinalColor(Light light)
         {

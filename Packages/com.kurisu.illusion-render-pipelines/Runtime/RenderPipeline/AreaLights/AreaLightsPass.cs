@@ -176,6 +176,7 @@ namespace Illusion.Rendering.AreaLights
                 areaLightFrameData.ShadowAtlas = areaShadowResult;
                 areaLightFrameData.Atlas = _manager.atlas;
                 areaLightFrameData.ShadowRequestCount = _manager.shadowRequestCount;
+                areaLightFrameData.ShadowRequests = _manager.shadowRequests;
             }
 
             if (_manager.hasCookies)
