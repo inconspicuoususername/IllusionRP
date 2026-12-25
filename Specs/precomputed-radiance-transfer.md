@@ -32,7 +32,7 @@ Bake direction sampling and integration use the same deterministic convention. G
 
 Virtual offsets trace the captured geometry and do not depend on colliders or modify global physics. Thin transparent or double-sided surfaces do not establish occupancy, and solids resting on each other open no exit. An offset that cannot be verified invalidates its probe.
 
-Baking requires DirectX 12 with hardware ray tracing and rejects materials without a path tracing pass; runtime shaders carry no bake-only variants. Temporary capture state is restored, cancellation completes outstanding readbacks before releasing their resources, and incomplete work never replaces a valid asset.
+Baking requires hardware ray tracing, on DirectX 12 or on Vulkan through io.davud.vulkan-rt and the generated inline programs, and rejects materials without a path tracing pass; runtime shaders carry no bake-only variants. Temporary capture state is restored, cancellation completes outstanding readbacks before releasing their resources, and incomplete work never replaces a valid asset.
 
 ## Lighting and visibility snapshots
 

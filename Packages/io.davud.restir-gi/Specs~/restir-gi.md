@@ -16,11 +16,14 @@ now; the plan and the numbers live in the KIY doc.
   feature creates it next to its own ray tracing passes, when its Ray Traced Global Illumination capability is on.
 - **Activation.** Active for a camera while the `ReSTIR GI` volume component is enabled. It then replaces the built-in
   ray traced GI and SSGI for that camera; the built-in one runs as before when it's off.
+- **Fallback.** Without its programs or a ray query backend it isn't active, so SSGI and probes (PRT, then APV) light the
+  camera as if it was turned off; the reason is logged once. Without ray tracing support IllusionRP doesn't create it at
+  all. When a single frame can't be traced (pipelines still building), that frame uses the probes only.
 - **Scene.** It updates and builds IllusionRP's ray tracing world for the camera (layers and the sun's angular size
   from IllusionRP's Path Tracing volume) and binds its inline records (`PathTracingWorld.BindInline`).
 - **Programs.** Ray query programs are declared with `PathTracingInlineProgramAttribute` in `ReSTIRGIRegistration.cs`
   and compiled by Tools/IllusionRP/Generate Inline Evaluators, with the material evaluators in. Until they're
-  generated and built, the GI is off and the reason is logged once.
+  generated, ReSTIR GI isn't active (see Fallback).
 - **Hit shading.** `PathTracingInlineTraceHit` then `PathTracingInlineShadeHit` give the hit's surface record
   (`IllusionPathPayload`).
 - **Output.** `_IndirectDiffuseTexture`, read by the lit shaders.

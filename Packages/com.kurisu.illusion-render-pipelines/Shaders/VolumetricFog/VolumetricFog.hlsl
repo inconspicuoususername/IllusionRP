@@ -104,15 +104,15 @@ half3 GetProbeVolumeEvaluation(float2 uv, float3 posWS, half density)
     half3 diffuseGI = half3(0.0, 0.0, 0.0);
 
 #if _PROBE_VOLUME_CONTRIBUTION_ENABLED
-    // From Unity APV
+    // IllusionRP PRTGI first, as in the lit shaders. Unity APV only where PRT has no data.
+    float3 diffuseLighting = 0.0;
+    if (!TrySampleProbeVolume(posWS, 0, diffuseLighting))
+    {
     #if (UNITY_VERSION >= 202310) && (defined(PROBE_VOLUMES_L1) || defined(PROBE_VOLUMES_L2))
-        float3 diffuseLighting;
         EvaluateAdaptiveProbeVolume(posWS, uv * _ScreenSize.xy, diffuseLighting);
-        diffuseGI = half3(diffuseLighting) * half(_ProbeVolumeContributionWeight) * density;
-    #else
-        // From IllusionRP PRTGI
-        diffuseGI = SampleProbeVolume(posWS, 0, 0) * half(_ProbeVolumeContributionWeight) * density;
     #endif
+    }
+    diffuseGI = half3(diffuseLighting) * half(_ProbeVolumeContributionWeight) * density;
 #endif
  
     return diffuseGI;

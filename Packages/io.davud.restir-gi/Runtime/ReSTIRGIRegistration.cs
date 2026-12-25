@@ -19,6 +19,33 @@ namespace ReSTIRGI
         public const string Spatial = "ReSTIRGI.Spatial";
         public const string HitDebug = "ReSTIRGI.HitDebug";
         public const string LightTrace = "ReSTIRGI.LightTrace";
+
+        // What every frame needs. HitDebug is only for its debug views.
+        private static readonly string[] Required = { LightTrace, Sample, Temporal, Spatial };
+
+        private static string _reportedProblem;
+
+        // Whether this machine can run the programs at all. While it can't, ReSTIR GI must not claim cameras: that would
+        // switch off SSGI and the built-in ray traced GI, which can still run. The reason is logged once.
+        public static bool AreAvailable()
+        {
+            string problem = FindProblem();
+            if (problem != null && problem != _reportedProblem)
+                Debug.LogWarning("ReSTIR GI is off, other indirect lighting is used instead: " + problem);
+            _reportedProblem = problem;
+            return problem == null;
+        }
+
+        private static string FindProblem()
+        {
+            if (PathTracingInlineDispatchBackend.Factory == null)
+                return "no ray query backend is registered (UnityRHI on Direct3D 12, io.davud.vulkan-rt on Vulkan).";
+            var registry = PathTracingInlineRegistry.Instance;
+            foreach (string name in Required)
+                if (!registry || registry.Find(name) == null)
+                    return $"its program {name} isn't generated. Run Tools/IllusionRP/Generate Inline Evaluators.";
+            return null;
+        }
     }
 
 #if UNITY_EDITOR

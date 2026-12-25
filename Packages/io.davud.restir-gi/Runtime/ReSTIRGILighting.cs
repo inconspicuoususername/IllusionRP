@@ -43,7 +43,7 @@ namespace ReSTIRGI
         public bool IsActive(Camera camera)
         {
             var settings = VolumeManager.instance.stack.GetComponent<ReSTIRGISettings>();
-            return settings != null && settings.enable.value;
+            return settings != null && settings.enable.value && ReSTIRGIPrograms.AreAvailable();
         }
 
         // The ray tracing scene for this camera. Layers and the sun's angular size come from IllusionRP's Path Tracing volume.

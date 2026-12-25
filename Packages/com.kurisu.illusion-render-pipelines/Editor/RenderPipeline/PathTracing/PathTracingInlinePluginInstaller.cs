@@ -40,7 +40,8 @@ namespace Illusion.Rendering.Editor
             foreach (string file in s_RuntimeFiles)
                 changed |= Copy(file, false);
             changed |= Copy(PluginName, true);
-            if (!changed)
+            // The plugin only loads into the Windows editor. Elsewhere it is copied for Windows builds and needs no restart.
+            if (!changed || Application.platform != RuntimePlatform.WindowsEditor)
                 return;
             const string message = "IllusionRP updated the ray tracing plugin. Restart the Editor to use the new version.";
             if (Application.isBatchMode)
