@@ -50,7 +50,7 @@ Geometry and surface materials remain fixed by the bake. Runtime observation cov
 
 The renderer owns committed global probe lighting and readiness. Sector residents own transport and update scratch state; CPU storage preserves baked transport and evicted visibility. Published lighting survives transport eviction.
 
-Uploading, active and pending-eviction residents all count toward the budget. Eviction preserves visibility asynchronously before release; a failed preservation retains ownership and reports the failure. Reload restores visibility only for the same light and compatible shadow state. A light's position in the GPU table does not identify it across updates. Budget pressure preserves existing publication and reports delayed work instead of uploading the whole world.
+Uploading, active and pending-eviction residents all count toward the budget. Eviction preserves visibility asynchronously before release and does not depend on PRT running every frame. A failed preservation is reported and loses only that sector's cached visibility; it never keeps the sector resident or delays others. Reload restores visibility only for the same light and compatible shadow state. A light's position in the GPU table does not identify it across updates. Budget pressure preserves existing publication and reports delayed work instead of uploading the whole world.
 
 Surface feedback uses its nearest baked probe; material shading samples the published camera cascades. Invalid or unready feedback contributes zero. All selected integrations finish reading frame-start state before any sector commit. Publication has no whole-grid copy or CPU-readback gate, and convergence diagnostics never stop continuous lighting updates.
 
