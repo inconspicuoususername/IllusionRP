@@ -36,7 +36,7 @@ Baking requires hardware ray tracing, on DirectX 12 or on Vulkan through io.davu
 
 ## Lighting and visibility snapshots
 
-Relighting selects world-space lights against each sector's geometry bounds, not camera-visible light lists or screen-space clusters. Directional, point and spot lights follow raster color, intensity, attenuation and layer conventions. Light cookies are not evaluated; a light with a cookie is diagnosed.
+Relighting selects world-space lights against each sector's geometry bounds, not camera-visible light lists or screen-space clusters. Directional, point, spot and rectangle lights follow raster color, intensity, attenuation and layer conventions. [Rectangle lights](area-lights.md) match the raster area light's Lambert diffuse response and its dimmer, but relight without shadows, because their shadow atlas belongs to a camera, and without barn doors; their bounce can leak through walls within their range. Light cookies are not evaluated; a light with a cookie is diagnosed.
 
 Lighting changes and visibility changes are tracked independently. Color changes retain valid visibility; light identity, geometry of the light, shadow settings and layers invalidate incompatible cached visibility. Cache entries cannot migrate accidentally between lights after reordering.
 

@@ -35,8 +35,7 @@ namespace Illusion.Rendering.PRTGI
         {
             var lights = new List<PRTWorldLightSnapshot>();
             foreach (var light in world.Lights)
-                if (light.Gpu.PositionType.w == 0 || bounds.SqrDistance(light.Gpu.PositionType) <=
-                    light.Gpu.DirectionRange.w * light.Gpu.DirectionRange.w) lights.Add(light);
+                if (light.Gpu.Reaches(bounds)) lights.Add(light);
             return new PRTRelightLightingSnapshot(world.SceneTime, lights.ToArray());
         }
 

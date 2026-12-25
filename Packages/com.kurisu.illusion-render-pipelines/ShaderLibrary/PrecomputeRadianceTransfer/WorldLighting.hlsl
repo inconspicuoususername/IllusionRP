@@ -1,8 +1,16 @@
 #ifndef PRT_WORLD_LIGHTING_INCLUDED
 #define PRT_WORLD_LIGHTING_INCLUDED
 
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/CommonLighting.hlsl"
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AreaLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/Shadow/ShadowReceiverBias.hlsl"
+
+// Values of PRTWorldLight.positionType.w, matching PRTWorldLightType in C#.
+#define PRT_WORLD_LIGHT_DIRECTIONAL 0
+#define PRT_WORLD_LIGHT_POINT 1
+#define PRT_WORLD_LIGHT_SPOT 2
+#define PRT_WORLD_LIGHT_RECTANGLE 3
 
 struct PRTWorldLight
 {
@@ -10,6 +18,8 @@ struct PRTWorldLight
     float4 directionRange;
     float4 colorShadowStrength;
     float4 attenuation;
+    float4 rightHalfWidth;
+    float4 upHalfHeight;
     uint renderingLayers;
     uint objectLayers;
     uint cacheOffset;
@@ -96,6 +106,36 @@ float PRTWorldVisibility(PRTWorldLight light, uint surfelIndex, float3 positionW
     return 1;
 }
 
+// Diffuse light from a rectangle, without shadows, cookies or barn doors. Matches the Lambert diffuse of
+// EvaluateBSDF_Area in AreaLightEvaluation.hlsl, so bounced and direct light agree in brightness.
+float3 EvaluatePRTWorldRectangle(PRTWorldLight light, float3 position, float3 normal)
+{
+    float3 toLight = light.positionType.xyz - position;
+    // The light only shines along its forward axis; directionRange.xyz points the other way.
+    if (dot(toLight, light.directionRange.xyz) <= 0) return 0;
+
+    float halfWidth = light.rightHalfWidth.w;
+    float halfHeight = light.upHalfHeight.w;
+    float attenuation = PillowWindowing(toLight, light.rightHalfWidth.xyz, light.upHalfHeight.xyz,
+        halfWidth, halfHeight, light.attenuation.x, light.attenuation.y);
+    if (attenuation <= 0) return 0;
+
+    // Corners relative to the surface point, in a frame whose z axis is the surface normal.
+    float3x3 frame = GetLocalFrame(normal);
+    float3 center = mul(frame, toLight);
+    float3 right = mul(frame, light.rightHalfWidth.xyz) * halfWidth;
+    float3 up = mul(frame, light.upHalfHeight.xyz) * halfHeight;
+    float4x3 corners;
+    corners[0] = center - right - up;
+    corners[1] = center - right + up;
+    corners[2] = center + right + up;
+    corners[3] = center + right - up;
+
+    float3 formFactor;
+    // URP's direct lighting leaves out Lambert's 1/PI, so the normalized irradiance is scaled up by PI to match.
+    return light.colorShadowStrength.rgb * (PolygonIrradiance(corners, formFactor) * attenuation * PI);
+}
+
 float3 EvaluatePRTWorldLighting(float3 position, float3 normal, uint renderingLayerMask, uint objectLayerMask, uint surfelIndex)
 {
     float3 lighting = 0;
@@ -104,12 +144,17 @@ float3 EvaluatePRTWorldLighting(float3 position, float3 normal, uint renderingLa
         PRTWorldLight light = _PRTWorldLights[i];
         if ((objectLayerMask & light.objectLayers) == 0) continue;
         if ((light.flags & 4u) != 0 && (renderingLayerMask & light.renderingLayers) == 0) continue;
-        bool directional = light.positionType.w == 0;
+        if (light.positionType.w == PRT_WORLD_LIGHT_RECTANGLE)
+        {
+            lighting += EvaluatePRTWorldRectangle(light, position, normal);
+            continue;
+        }
+        bool directional = light.positionType.w == PRT_WORLD_LIGHT_DIRECTIONAL;
         float3 lightVector = directional ? light.directionRange.xyz : light.positionType.xyz - position;
         float distanceSqr = max(dot(lightVector, lightVector), HALF_MIN_SQRT);
         float3 direction = lightVector * rsqrt(distanceSqr);
         float attenuation = directional ? 1 : DistanceAttenuation(distanceSqr, light.attenuation.xy);
-        if (light.positionType.w == 2) attenuation *= AngleAttenuation(light.directionRange.xyz, direction, light.attenuation.zw);
+        if (light.positionType.w == PRT_WORLD_LIGHT_SPOT) attenuation *= AngleAttenuation(light.directionRange.xyz, direction, light.attenuation.zw);
         float cosine = saturate(dot(normal, direction));
         if (cosine <= 0 || attenuation <= 0) continue;
         float visibility = 1;

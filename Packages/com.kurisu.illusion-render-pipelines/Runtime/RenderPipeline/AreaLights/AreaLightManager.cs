@@ -257,6 +257,28 @@ namespace Illusion.Rendering.AreaLights
             }
         }
 
+        /// <summary>
+        /// Computes the scale and bias that the shaders' PillowWindowing uses to fade a rectangle light over its range.
+        /// </summary>
+        /// <param name="fade">False keeps the light at full strength up to its range, where it cuts off.</param>
+        internal static void GetRangeAttenuation(float range, bool fade, out float scale, out float bias)
+        {
+            if (fade)
+            {
+                scale = 1.0f / (range * range);
+                bias = 1.0f;
+                return;
+            }
+
+            // Solve f(x) = b - (a * x)^2 where x = (d/r)^2.
+            // f(0) = huge -> b = huge.
+            // f(1) = 0    -> huge - a^2 = 0 -> a = sqrt(huge).
+            const float hugeValue = 16777216.0f;
+            const float sqrtHuge = 4096.0f;
+            scale = sqrtHuge / (range * range);
+            bias = hugeValue;
+        }
+
         // Reference: HDGpuLightsBuilder.CreateGpuLightDataJob.ConvertLightToGPUFormat, rectangle light path
         private static void ConvertLightToGPUFormat(Light light, in VisibleLight visibleLight, IllusionAdditionalLightData lightRenderData,
             float lightDistanceFade, float distanceToCamera, ref AreaLightData lightData)
@@ -268,21 +290,8 @@ namespace Illusion.Rendering.AreaLights
             lightData.positionRWS = visibleLightAxisAndPosition.Position;
             lightData.range = visibleLight.range;
 
-            if (lightRenderData.applyRangeAttenuation)
-            {
-                lightData.rangeAttenuationScale = 1.0f / (visibleLight.range * visibleLight.range);
-                lightData.rangeAttenuationBias = 1.0f;
-            }
-            else
-            {
-                // Solve f(x) = b - (a * x)^2 where x = (d/r)^2.
-                // f(0) = huge -> b = huge.
-                // f(1) = 0    -> huge - a^2 = 0 -> a = sqrt(huge).
-                const float hugeValue = 16777216.0f;
-                const float sqrtHuge = 4096.0f;
-                lightData.rangeAttenuationScale = sqrtHuge / (visibleLight.range * visibleLight.range);
-                lightData.rangeAttenuationBias = hugeValue;
-            }
+            GetRangeAttenuation(visibleLight.range, lightRenderData.applyRangeAttenuation,
+                out lightData.rangeAttenuationScale, out lightData.rangeAttenuationBias);
 
             float shapeWidthVal = visibleLight.areaSize.x;
             float shapeHeightVal = visibleLight.areaSize.y;

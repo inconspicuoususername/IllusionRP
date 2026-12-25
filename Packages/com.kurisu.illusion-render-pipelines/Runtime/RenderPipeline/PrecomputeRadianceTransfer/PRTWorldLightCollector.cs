@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Illusion.Rendering.AreaLights;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -23,6 +24,12 @@ namespace Illusion.Rendering.PRTGI
             foreach (var light in sceneLights)
             {
                 if (!light.isActiveAndEnabled || !light.gameObject.scene.IsValid()) continue;
+                if (light.type == LightType.Rectangle)
+                {
+                    if (TryCaptureRectangle(light, useLayers, out var rectangle) && rectangle.Gpu.Reaches(bounds))
+                        lights.Add(rectangle);
+                    continue;
+                }
                 if (light.type != LightType.Directional && light.type != LightType.Point && light.type != LightType.Spot) continue;
                 if (light.type != LightType.Directional && (light.range <= 0 || bounds.SqrDistance(light.transform.position) > light.range * light.range)) continue;
                 if (light.cookie && _reportedCookies.Add(light.GetEntityId()))
@@ -94,7 +101,60 @@ namespace Illusion.Rendering.PRTGI
             return new PRTRelightLightingSnapshot(sceneTime, lights.ToArray());
         }
 
-        private static float Type(LightType type) => type == LightType.Directional ? 0 : type == LightType.Point ? 1 : 2;
+        /// <summary>
+        /// Captures a rectangle area light. It never casts shadows here: PRT only reads URP's shadow maps, and area
+        /// shadows live in a separate per-camera atlas. Barn doors are ignored as well.
+        /// </summary>
+        /// <returns>False when the light adds no diffuse light.</returns>
+        private bool TryCaptureRectangle(Light light, bool useLayers, out PRTWorldLightSnapshot snapshot)
+        {
+            snapshot = default;
+            bool hasAreaData = light.TryGetComponent(out IllusionAdditionalLightData areaData);
+            float dimmer = !hasAreaData ? 1 : areaData.affectDiffuse ? areaData.lightDimmer : 0;
+            if (light.range <= 0 || dimmer <= 0) return false;
+            if (hasAreaData && areaData.areaLightCookie && _reportedCookies.Add(light.GetEntityId()))
+                IllusionLog.Warning($"PRT: World relight does not evaluate the cookie on '{light.name}'.", light);
+
+            uint renderingLayers = uint.MaxValue;
+            if (useLayers)
+            {
+                renderingLayers = light.TryGetComponent(out UniversalAdditionalLightData additional)
+                    ? additional.renderingLayers : unchecked((uint)light.renderingLayerMask);
+            }
+
+            var transform = light.transform;
+            Vector3 position = transform.position, direction = -transform.forward, right = transform.right, up = transform.up;
+            Vector2 halfSize = light.areaSize * 0.5f;
+            Color color = FinalColor(light) * (light.bounceIntensity * dimmer);
+            AreaLightManager.GetRangeAttenuation(light.range, !hasAreaData || areaData.applyRangeAttenuation,
+                out float rangeScale, out float rangeBias);
+            snapshot = new PRTWorldLightSnapshot
+            {
+                Source = light,
+                LightId = light.GetEntityId(),
+                LocalToWorld = Matrix4x4.TRS(position, transform.rotation, Vector3.one),
+                Gpu = new PRTWorldLightGpu
+                {
+                    PositionType = new Vector4(position.x, position.y, position.z, PRTWorldLightType.Rectangle),
+                    DirectionRange = new Vector4(direction.x, direction.y, direction.z, light.range),
+                    ColorShadowStrength = new Vector4(color.r, color.g, color.b, 0),
+                    Attenuation = new Vector4(rangeScale, rangeBias, 0, 0),
+                    RightHalfWidth = new Vector4(right.x, right.y, right.z, halfSize.x),
+                    UpHalfHeight = new Vector4(up.x, up.y, up.z, halfSize.y),
+                    RenderingLayers = renderingLayers,
+                    ObjectLayers = unchecked((uint)light.cullingMask),
+                    Flags = useLayers ? 4u : 0u
+                }
+            };
+            return true;
+        }
+
+        private static float Type(LightType type) => type switch
+        {
+            LightType.Directional => PRTWorldLightType.Directional,
+            LightType.Point => PRTWorldLightType.Point,
+            _ => PRTWorldLightType.Spot
+        };
 
         private static Color FinalColor(Light light)
         {

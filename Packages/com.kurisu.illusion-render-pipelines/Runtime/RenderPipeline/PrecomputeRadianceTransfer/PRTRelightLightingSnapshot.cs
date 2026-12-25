@@ -9,11 +9,14 @@ namespace Illusion.Rendering.PRTGI
     [StructLayout(LayoutKind.Sequential)]
     internal struct PRTWorldLightGpu
     {
-        internal const int Stride = 96;
+        internal const int Stride = 128;
         internal Vector4 PositionType;
         internal Vector4 DirectionRange;
         internal Vector4 ColorShadowStrength;
         internal Vector4 Attenuation;
+        // Rectangle lights only: a unit axis of the light's surface, and half its size along that axis in w.
+        internal Vector4 RightHalfWidth;
+        internal Vector4 UpHalfHeight;
         internal uint RenderingLayers;
         internal uint ObjectLayers;
         internal uint CacheOffset;
@@ -22,6 +25,26 @@ namespace Illusion.Rendering.PRTGI
         internal uint FaceCount;
         internal uint Padding;
         internal uint Flags;
+
+        /// <summary>
+        /// Farthest distance from the light's position that it can light. A rectangle's range starts at its surface.
+        /// </summary>
+        internal readonly float Reach => DirectionRange.w + new Vector2(RightHalfWidth.w, UpHalfHeight.w).magnitude;
+
+        /// <summary>
+        /// Whether the light can reach any point inside the bounds.
+        /// </summary>
+        internal readonly bool Reaches(Bounds bounds) =>
+            PositionType.w == PRTWorldLightType.Directional || bounds.SqrDistance(PositionType) <= Reach * Reach;
+    }
+
+    // Values of PRTWorldLightGpu.PositionType.w, matching PRT_WORLD_LIGHT_* in WorldLighting.hlsl.
+    internal static class PRTWorldLightType
+    {
+        internal const float Directional = 0;
+        internal const float Point = 1;
+        internal const float Spot = 2;
+        internal const float Rectangle = 3;
     }
 
     [StructLayout(LayoutKind.Sequential)]

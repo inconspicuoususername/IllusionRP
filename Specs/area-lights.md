@@ -7,7 +7,7 @@
 | Date | 2026-12-20 |
 | Related Specs | [Rendering Pipeline](rendering-pipeline.md), [Render Resources](render-resources.md), [Materials and Shaders](materials-and-shaders.md), [Shader Variant Stripping](shader-variant-stripping.md), [Ray Tracing Scene](ray-tracing-scene.md) |
 
-IllusionRP adds realtime rectangle area lights to Forward and Forward+ raster lighting. Unity rectangle lights are the authoring source. A per-camera producer prepares their light data, shadows and cookies, and the material families shade the published set. [Path tracing](path-tracing.md) and [ray traced global illumination](ray-traced-global-illumination.md) evaluate rectangle lights through the [ray tracing scene](ray-tracing-scene.md), not through this producer.
+IllusionRP adds realtime rectangle area lights to Forward and Forward+ raster lighting. Unity rectangle lights are the authoring source. A per-camera producer prepares their light data, shadows and cookies, and the material families shade the published set. [Path tracing](path-tracing.md) and [ray traced global illumination](ray-traced-global-illumination.md) evaluate rectangle lights through the [ray tracing scene](ray-tracing-scene.md), not through this producer. [Precomputed radiance transfer](precomputed-radiance-transfer.md) relights its probes from the scene's rectangle lights itself.
 
 ## Enablement
 

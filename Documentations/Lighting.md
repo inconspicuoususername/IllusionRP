@@ -409,7 +409,9 @@ Rectangle lights. Color, intensity, size, range and shadow casting stay on the U
 
 1. Enable **Area Lights** on **Illusion Graphics** and choose **Medium** or **High** filtering.
 2. Add **Illusion/Area Lighting** and set **Enable** on.
-3. Create a **Rectangle** light.
+3. Create a **Rectangle** light and set its **Mode** to **Realtime**.
+
+> An unmodified URP treats rectangle lights as baked only: its Light inspector resets **Mode** to **Baked**, and its light baking delegate (`UniversalRenderPipelineCore.cs`) bakes them as Baked whatever their mode. They are still drawn in real time until the scene's lighting is baked, and then disappear from this feature. To use them together with baked lighting, such as Adaptive Probe Volumes, change both places in an embedded copy of URP so that rectangle lights keep their mode.
 
 ## Properties
 
