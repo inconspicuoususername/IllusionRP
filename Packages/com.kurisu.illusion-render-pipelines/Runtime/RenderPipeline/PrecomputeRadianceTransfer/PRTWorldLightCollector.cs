@@ -137,7 +137,7 @@ namespace Illusion.Rendering.PRTGI
                 {
                     PositionType = new Vector4(position.x, position.y, position.z, PRTWorldLightType.Rectangle),
                     DirectionRange = new Vector4(direction.x, direction.y, direction.z, light.range),
-                    ColorShadowStrength = new Vector4(color.r, color.g, color.b, areaData.shadowDimmer),
+                    ColorShadowStrength = new Vector4(color.r, color.g, color.b, 1),
                     Attenuation = new Vector4(rangeScale, rangeBias, 0, 0),
                     RightHalfWidth = new Vector4(right.x, right.y, right.z, halfSize.x),
                     UpHalfHeight = new Vector4(up.x, up.y, up.z, halfSize.y),
@@ -149,6 +149,8 @@ namespace Illusion.Rendering.PRTGI
 
             if (hasAreaData)
             {
+                snapshot.Gpu.ColorShadowStrength.w = areaData.shadowDimmer;
+                // snapshot.Gpu.EVSMParams = new Vector4(areaData.evsmExponent * log2e, areaData.evsmLightLeakBias, areaData.evsmVarianceBias, areaData.evsmBlurPasses),
                 snapshot.ShadowNear = areaData.shadowNearPlane;
                 snapshot.SpotAngle = areaData.areaLightShadowCone;
             }

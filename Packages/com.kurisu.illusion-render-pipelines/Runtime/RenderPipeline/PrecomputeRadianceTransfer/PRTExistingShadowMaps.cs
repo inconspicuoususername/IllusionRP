@@ -132,6 +132,7 @@ namespace Illusion.Rendering.PRTGI
                         (tileOffsetX + tileW - tileRectInset  * 0.5f) / atlasWidth, 
                         (tileOffsetY + tileH - tileRectInset  * 0.5f) / atlasHeight
                     ),
+                    EVSMParams = shadowRequest.evsmParams,
                     Sphere =  new Vector4(0, 0, 0, -1), 
                     Source = 3, 
                     Face = 0

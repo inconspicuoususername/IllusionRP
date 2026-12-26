@@ -5,6 +5,8 @@
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/AreaLighting.hlsl"
 #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RealtimeLights.hlsl"
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/Shadow/ShadowReceiverBias.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/AreaLight/AreaLightFade.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/AreaLight/EVSMSampling.hlsl"
 
 // Values of PRTWorldLight.positionType.w, matching PRTWorldLightType in C#.
 #define PRT_WORLD_LIGHT_DIRECTIONAL 0
@@ -36,6 +38,7 @@ struct PRTWorldShadowFace
     float4 atlasRect;
     float4 sphere;
     float4 receiverBias;
+    float4 evsmParams;
     uint source;
     uint slice;
     uint face;
@@ -49,7 +52,7 @@ RWStructuredBuffer<uint> _PRTWorldShadowCache;
 RWStructuredBuffer<uint> _PRTWorldLightingStats;
 Texture2D<float> _PRTWorldMainShadows;
 Texture2D<float> _PRTWorldAdditionalShadows;
-Texture2D<float> _PRTWorldAreaLightShadows;
+Texture2D _PRTWorldAreaLightShadows;
 uint _PRTWorldLightCount;
 uint _PRTWorldSurfelCount;
 uint _PRTWorldStatsEnabled;
@@ -74,13 +77,27 @@ bool PRTWorldSampleFace(PRTWorldShadowFace face, float3 positionWS, float3 norma
     if (!all(isfinite(projected)) || projected.w <= 0) return false;
     float3 coord = projected.xyz / projected.w;
     if (coord.z <= 0 || coord.z >= 1 || any(coord.xy < face.atlasRect.xy) || any(coord.xy > face.atlasRect.zw))
-        return false;
+        return face.source == 3; // only use the fallback if its not an area light.
     if (face.source == 1)
         visibility = _PRTWorldMainShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
     else if (face.source == 2)
         visibility = _PRTWorldAdditionalShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
     else if (face.source == 3)
-        visibility = 0.0f;
+    {
+        float fade = AreaLightShadowFadeAtlas(coord.xy, 
+            face.atlasRect.xy, 
+            abs(face.atlasRect.xy - face.atlasRect.zw)
+        );
+        
+        // SampleShadow_EVSM_1tap(posTC, sd.shadowFilterParams0.y, sd.shadowFilterParams0.z, sd.shadowFilterParams0.xx, false, tex, s_linear_clamp_sampler)
+        
+        float shadow = SampleShadow_EVSM_1tap(
+            coord.xyz,
+            face.evsmParams.y, face.evsmParams.z, face.evsmParams.xx, 
+            false, _PRTWorldAreaLightShadows, sampler_LinearClamp
+            );
+        visibility = fade * shadow;
+    }
     else
         visibility = FLT_INF;
     return isfinite(visibility);
@@ -108,7 +125,7 @@ float PRTWorldVisibility(PRTWorldLight light, uint surfelIndex, float3 positionW
         return float(entry & 0xFFu) / 255.0;
     }
     PRTWorldStat(3);
-    return 1;
+    return 0;
 }
 
 // Diffuse light from a rectangle, without shadows, cookies or barn doors. Matches the Lambert diffuse of

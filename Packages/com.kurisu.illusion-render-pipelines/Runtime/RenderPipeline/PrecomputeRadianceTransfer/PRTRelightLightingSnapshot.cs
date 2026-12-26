@@ -58,11 +58,12 @@ namespace Illusion.Rendering.PRTGI
     [StructLayout(LayoutKind.Sequential)]
     internal struct PRTShadowFaceGpu
     {
-        internal const int Stride = 128;
+        internal const int Stride = 144;
         internal Matrix4x4 WorldToShadow;
         internal Vector4 AtlasRect;
         internal Vector4 Sphere;
         internal Vector4 ReceiverBias;
+        internal Vector4 EVSMParams;
         internal uint Source;
         internal uint Slice;
         internal uint Face;

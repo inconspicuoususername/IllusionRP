@@ -140,7 +140,7 @@ namespace Illusion.Rendering.PRTGI
                 ShadowFaceHandle = graph.ImportBuffer(_shadowFaces), StatsHandle = graph.ImportBuffer(StatsBuffer),
                 MainShadowTexture = resources.mainShadowsTexture.IsValid() ? resources.mainShadowsTexture : graph.defaultResources.defaultShadowTexture,
                 AdditionalShadowTexture = resources.additionalShadowsTexture.IsValid() ? resources.additionalShadowsTexture : graph.defaultResources.defaultShadowTexture,
-                AreaLightShadowTexture = areaLightResource.ShadowAtlas.IsValid() ? areaLightResource.ShadowAtlas : graph.defaultResources.defaultShadowTexture,
+                AreaLightShadowTexture = areaLightResource.ShadowAtlas.IsValid() ? areaLightResource.ShadowAtlas : graph.defaultResources.blackTexture,
                 LightCount = (uint)Active.Lights.Length, SurfelCount = (uint)_surfelCount,
                 PreviewCacheOffset = PreviewCacheOffset, CollectStats = CollectStats
             };

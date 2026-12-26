@@ -1,5 +1,9 @@
 #ifndef HD_SHADOW_ALGORITHMS_INCLUDED
 #define HD_SHADOW_ALGORITHMS_INCLUDED
+
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/AreaLight/AreaLightFade.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/AreaLight/EVSMSampling.hlsl"
+
 // Configure which shadow algorithms to use per shadow level quality
 
 // Since we use slope-scale bias, the constant bias is for now set as a small fixed value
@@ -126,7 +130,17 @@ float EvalShadow_AreaDepth(HDShadowData sd, Texture2D tex, float2 positionSS, fl
 
     float2 texelSize = sd.isInCachedAtlas ? _CachedAreaShadowAtlasSize.zw : _AreaShadowAtlasSize.zw;
     float3 posTC;
-    return EvalShadow_PositionTC(sd, texelSize, positionWS, normalBias, perspective, posTC, blurPassesScale) ? AREA_FILTER_ALGORITHM(sd, positionSS, posTC, tex, s_linear_clamp_compare_sampler, FIXED_UNIFORM_BIAS) : 1.0f;
+    if (EvalShadow_PositionTC(sd, texelSize, positionWS, normalBias, perspective, posTC, blurPassesScale))
+    {
+        float shadow = AREA_FILTER_ALGORITHM(sd, positionSS, posTC, tex, s_linear_clamp_compare_sampler, FIXED_UNIFORM_BIAS);
+        float fade = AreaLightShadowFadeAtlas(posTC.xy, sd.atlasOffset.xy, sd.shadowMapSize.xy * texelSize /* [1024,1024] * (1/1024)*/);
+        // float2 offset = (posTC.xy - sd.atlasOffset) / (sd.shadowMapSize.xy * texelSize );
+        // return AreaLightShadowFade(offset) * shadow;
+        return fade * shadow;
+    } else
+    {
+        return 0.0f;
+    }
 }
 
 #endif // HD_SHADOW_ALGORITHMS_INCLUDED
