@@ -1,10 +1,11 @@
+#if UNITY_EDITOR
 using System;
 using System.Collections.Generic;
 using UnityEngine;
 
 namespace Illusion.Rendering.PRTGI
 {
-    public class SurfelGrid
+    internal class SurfelGrid
     {
         public const float DefaultBrickSize = 4f;
         private readonly Dictionary<BrickKey, int> _brickLookup = new();
@@ -15,6 +16,11 @@ namespace Illusion.Rendering.PRTGI
         private readonly bool[] _captured;
         private readonly float _mergeDistance;
 
+        /// <summary>
+        /// The closest of this sector's probes for every surface they hit.
+        /// </summary>
+        public PRTFeedbackProbes FeedbackProbes { get; } = new();
+
         private readonly struct BrickKey : IEquatable<BrickKey>
         {
             private readonly Vector3Int _cell;
@@ -24,10 +30,7 @@ namespace Illusion.Rendering.PRTGI
             {
                 _cell = new Vector3Int(Mathf.FloorToInt(sample.position.x / DefaultBrickSize),
                     Mathf.FloorToInt(sample.position.y / DefaultBrickSize), Mathf.FloorToInt(sample.position.z / DefaultBrickSize));
-                Vector3 n = sample.normal;
-                Vector3 a = new(Mathf.Abs(n.x), Mathf.Abs(n.y), Mathf.Abs(n.z));
-                _direction = a.x >= a.y && a.x >= a.z ? (n.x >= 0 ? 0 : 1) :
-                    a.y >= a.z ? (n.y >= 0 ? 2 : 3) : (n.z >= 0 ? 4 : 5);
+                _direction = PRTSurfelKey.DominantAxis(sample.normal);
                 _material = sample.materialKey;
                 _renderingLayers = sample.renderingLayerMask;
                 _objectLayer = sample.objectLayerMask;
@@ -42,21 +45,20 @@ namespace Illusion.Rendering.PRTGI
         {
             public Vector3 position, normal, albedo;
             public int samples;
+            public PRTSurfelKey key;
         }
 
         private class Brick
         {
-            public readonly Dictionary<Vector3Int, int> lookup = new();
+            public readonly Dictionary<PRTSurfelKey, int> lookup = new();
             public readonly List<MergedSurfel> surfels = new();
             public uint renderingLayerMask, objectLayerMask;
-            public void Add(PRTCaptureSample sample, float mergeDistance)
+            public void Add(PRTCaptureSample sample, PRTSurfelKey key)
             {
-                var key = new Vector3Int(Mathf.RoundToInt(sample.position.x / mergeDistance),
-                    Mathf.RoundToInt(sample.position.y / mergeDistance), Mathf.RoundToInt(sample.position.z / mergeDistance));
                 if (!lookup.TryGetValue(key, out int index))
                 {
                     lookup.Add(key, surfels.Count);
-                    surfels.Add(new MergedSurfel { position = sample.position, normal = sample.normal, albedo = sample.albedo, samples = 1 });
+                    surfels.Add(new MergedSurfel { position = sample.position, normal = sample.normal, albedo = sample.albedo, samples = 1, key = key });
                     return;
                 }
                 MergedSurfel merged = surfels[index];
@@ -77,8 +79,17 @@ namespace Illusion.Rendering.PRTGI
             _probeFactors = new Dictionary<int, BrickTransfer>[probeCount];
             _probeSky = new uint[probeCount][];
         }
-        public void AddProbe(int probeIndex, PRTCaptureSample[] samples, Vector4[] directions, Vector3 captureOffset, uint validity)
+
+        /// <summary>
+        /// Adds everything one probe's rays hit.
+        /// </summary>
+        /// <param name="probeIndex">Index of the probe within this sector.</param>
+        /// <param name="globalProbeId">Index of the probe within the whole volume, which surfels refer to.</param>
+        /// <param name="capturePosition">Where the probe's rays started.</param>
+        public void AddProbe(int probeIndex, int globalProbeId, Vector3 capturePosition, PRTCaptureSample[] samples, Vector4[] directions,
+            Vector3 captureOffset, uint validity)
         {
+            bool givesFeedback = validity >> 24 != 0;
             if (samples.Length != directions.Length || _captured[probeIndex])
                 throw new ArgumentException("PRT probe samples must match the direction table and be supplied once.");
             var factors = new Dictionary<int, BrickTransfer>();
@@ -106,7 +117,10 @@ namespace Illusion.Rendering.PRTGI
                     _brickLookup.Add(key, brickIndex);
                     _bricks.Add(new Brick { renderingLayerMask = sample.renderingLayerMask, objectLayerMask = sample.objectLayerMask });
                 }
-                _bricks[brickIndex].Add(sample, _mergeDistance);
+                var surfel = new PRTSurfelKey(sample.position, sample.normal, _mergeDistance);
+                _bricks[brickIndex].Add(sample, surfel);
+                if (givesFeedback)
+                    FeedbackProbes.Add(surfel, globalProbeId, Vector3.Distance(sample.position, capturePosition));
                 factors.TryGetValue(brickIndex, out BrickTransfer factor);
                 factor.brickIndex = brickIndex;
                 factor.AddDirection(direction);
@@ -117,7 +131,9 @@ namespace Illusion.Rendering.PRTGI
             _probes[probeIndex] = new PRTProbeData { captureOffset = captureOffset, validity = validity };
             _captured[probeIndex] = true;
         }
-        public PRTSectorData GenerateSector(Func<Vector3, int> nearestProbe)
+
+        /// <param name="feedbackProbes">The closest probes of all sectors together.</param>
+        public PRTSectorData GenerateSector(PRTFeedbackProbes feedbackProbes)
         {
             if (_bricks.Count > BrickFactor.MaxBricks)
                 throw new InvalidOperationException($"PRT sector has {_bricks.Count} bricks; at most {BrickFactor.MaxBricks} are supported. " +
@@ -143,7 +159,7 @@ namespace Illusion.Rendering.PRTGI
                 };
                 foreach (MergedSurfel merged in brick.surfels)
                     surfels.Add(Surfel.Create(merged.position, merged.normal.normalized, merged.albedo, bounds,
-                        nearestProbe(merged.position)));
+                        feedbackProbes.Find(merged.key)));
             }
             var factors = new List<BrickFactor>();
             var sky = new List<uint>();
@@ -164,3 +180,4 @@ namespace Illusion.Rendering.PRTGI
         }
     }
 }
+#endif

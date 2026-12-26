@@ -225,7 +225,7 @@ namespace Illusion.Rendering.Editor
             public static readonly GUIContent GeometryBias = new("Geometry Bias", "How far to push a probe's capture point out of geometry.");
             public static readonly GUIContent RayOriginBias = new("Ray Origin Bias", "Distance between a probe's center and the origin of its placement rays.");
 
-            public static readonly GUIContent CameraWindow = new("Camera Window", "Probes per axis in each camera cascade. Clamped to the probe count.");
+            public static readonly GUIContent CameraWindow = new("Camera Window", "Probes per axis in each camera cascade. Clamped to the probe count. Only the finest cascade keeps light from leaking through walls, so in an interior let it cover the whole volume if it can.");
             public static readonly GUIContent Cascades = new("Cascades", "Nested camera windows; each one doubles the probe spacing. Coarser cascades are skipped once a finer one covers the whole volume.");
             public static readonly GUIContent SectorsPerFrame = new("Sectors Per Frame", "Maximum number of sectors relit each frame.");
             public static readonly GUIContent UploadBudget = new("Upload Budget (MiB)", "Maximum sector transport uploaded to the GPU each frame.");
@@ -237,6 +237,7 @@ namespace Illusion.Rendering.Editor
             public static readonly GUIContent SampleSeed = new("Sampling Seed", "Seed of the deterministic sample directions.");
             public static readonly GUIContent SurfelMergeDistance = new("Surfel Merge Distance", "Size of the cells that merge captured surface samples into surfels. Larger cells relight faster and store less, but blur lighting detail.");
             public static readonly GUIContent SectorWidth = new("Sector Size", "Probe columns per sector along X and Z. Smaller sectors stream at a finer granularity.");
+            public static readonly GUIContent VisibilitySubdivision = new("Wall Detail", "How finely the bake records which probes can be seen from where, so that light does not leak through walls. The probe spacing divided by this should be about 0.5 m. Each step up costs memory cubically; 0 turns it off.");
             public static readonly GUIContent GenerateLighting = EditorGUIUtility.TrTextContent("Generate Lighting", "Bake probe volume transport and reflection probe normalization data.");
             public static readonly string[] DetailActions =
             {

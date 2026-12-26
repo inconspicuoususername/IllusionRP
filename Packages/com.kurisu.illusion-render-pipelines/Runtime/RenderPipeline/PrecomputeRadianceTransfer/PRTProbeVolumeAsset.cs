@@ -14,6 +14,10 @@ namespace Illusion.Rendering.PRTGI
         [SerializeField, HideInInspector] private PRTProbeMetadata[] probes = Array.Empty<PRTProbeMetadata>();
         [SerializeField, HideInInspector] private PRTSectorData[] sectors = Array.Empty<PRTSectorData>();
 
+        // Which probes each voxel sees, see PRTVisibilityGrid. Empty in assets baked without it.
+        [SerializeField, HideInInspector] private int visibilitySubdivision;
+        [SerializeField, HideInInspector] private byte[] visibility = Array.Empty<byte>();
+
         // Validating walks every surfel, brick and probe, which takes over 100 ms on a large bake. The inspectors ask on
         // every GUI event, so the result is kept until the baked data is replaced.
         [NonSerialized] private bool _isValidated;
@@ -26,6 +30,13 @@ namespace Illusion.Rendering.PRTGI
         public int SectorWidth => sectorWidth;
         public PRTProbeMetadata[] Probes => probes;
         public PRTSectorData[] Sectors => sectors;
+
+        /// <summary>
+        /// Voxels per probe cell and axis in the baked probe visibility, or 0 when there is none.
+        /// </summary>
+        public int VisibilitySubdivision => visibilitySubdivision;
+        public byte[] Visibility => visibility;
+
         public int SectorIndex(int globalProbeId)
         {
             int x = globalProbeId / (grid.count.y * grid.count.z);
@@ -58,6 +69,11 @@ namespace Illusion.Rendering.PRTGI
         private bool ValidateBakedData(out string reason)
         {
             if (!hasValidData) { reason = "The probe volume has not been baked."; return false; }
+            if (!PRTVisibilityGrid.Matches(grid, visibilitySubdivision, visibility))
+            {
+                reason = "Probe visibility does not match the probe grid. Rebake the transport.";
+                return false;
+            }
             return PRTDataValidation.Validate(grid, sectorWidth, signature.sampleCount, probes, sectors, out reason);
         }
 
@@ -66,15 +82,20 @@ namespace Illusion.Rendering.PRTGI
         // Loading, reimporting and undo all replace the data without going through SetBakedData.
         void ISerializationCallbackReceiver.OnAfterDeserialize() => _isValidated = false;
 
-        public void SetBakedData(PRTProbeGrid layout, PRTBakeSignature inputSignature, Bounds bounds, int width, PRTProbeMetadata[] metadata, PRTSectorData[] data)
+        public void SetBakedData(PRTProbeGrid layout, PRTBakeSignature inputSignature, Bounds bounds, int width, PRTProbeMetadata[] metadata, PRTSectorData[] data,
+            int subdivision, byte[] probeVisibility)
         {
             if (!PRTDataValidation.Validate(layout, width, inputSignature.sampleCount, metadata, data, out string reason)) throw new ArgumentException(reason, nameof(data));
+            if (!PRTVisibilityGrid.Matches(layout, subdivision, probeVisibility))
+                throw new ArgumentException("Probe visibility does not match the probe grid.", nameof(probeVisibility));
             grid = layout;
             signature = inputSignature;
             geometryBounds = bounds;
             sectorWidth = width;
             probes = metadata;
             sectors = data;
+            visibilitySubdivision = subdivision;
+            visibility = probeVisibility;
             hasValidData = true;
             _isValidated = false;
         }
@@ -84,6 +105,8 @@ namespace Illusion.Rendering.PRTGI
             _isValidated = false;
             probes = Array.Empty<PRTProbeMetadata>();
             sectors = Array.Empty<PRTSectorData>();
+            visibilitySubdivision = 0;
+            visibility = Array.Empty<byte>();
         }
     }
 }

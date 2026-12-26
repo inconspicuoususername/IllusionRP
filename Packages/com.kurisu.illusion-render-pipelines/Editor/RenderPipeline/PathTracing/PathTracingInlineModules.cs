@@ -74,7 +74,7 @@ namespace Illusion.Rendering.Editor
                 string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources.Contents + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath) +
                 PathTracingInlineDeclarations.Key(declared)).ToString();
             var shading = new[] { registry.Performance, registry.Quality, registry.CacheUpdate, registry.Reference, registry.Build, registry.Fill };
-            if (vulkan) shading = shading.Concat(new[] { registry.PRTBakeCapture, registry.PRTBakePlacement }).ToArray();
+            if (vulkan) shading = shading.Concat(new[] { registry.PRTBakeCapture, registry.PRTBakePlacement, registry.PRTBakeVisibility }).ToArray();
             var visibility = new[] { registry.TemporalResampling, registry.SpatialResampling, registry.FinalShading };
             if (declared.Any(d => registry.Find(d.Name) == null))
                 registry.ModulesHash = null;
@@ -157,6 +157,7 @@ namespace Illusion.Rendering.Editor
             {
                 registry.PRTBakeCapture = Program("InlinePRTBakeCapture", PRTBake, "PRTBakeCapture");
                 registry.PRTBakePlacement = Program("InlinePRTBakePlacement", PRTBake, "PRTBakePlacement");
+                registry.PRTBakeVisibility = Program("InlinePRTBakeVisibility", PRTBake, "PRTBakeVisibility");
             }
             registry.Declared = declared.Select(d => new PathTracingInlineRegistry.DeclaredProgram
             {

@@ -24,6 +24,9 @@ uint _PRTBakeSampleCount;
 float _PRTBakeConeSpread;
 float _PRTBakeSearchDistance;
 
+// Reads the probes declared above.
+#include "Packages/com.kurisu.illusion-render-pipelines/Shaders/PrecomputeRadianceTransfer/PRTBakeVisibility.hlsl"
+
 static const uint PRTBakePlacementDirectionCount = 26;
 static const uint PRTBakePlacementSteps = 4;
 
@@ -200,6 +203,28 @@ void PRTBakePlacement(uint2 index)
         result.xyz = current - position;
     }
     _PRTBakePlacements[probe] = result;
+}
+
+// Which of the eight probes and six voxels around a voxel can be seen from its center, one bit each. Back faces block as
+// well, so that a voxel inside a wall sees nothing outside it.
+void PRTBakeVisibility(uint2 index)
+{
+    uint voxelIndex = index.y * PRT_BAKE_VISIBILITY_DISPATCH_WIDTH + index.x;
+    if (voxelIndex >= _PRTBakeVisibilityVoxelCount)
+        return;
+    PRTBakeVisibilityVoxel voxel = PRTBakeGetVisibilityVoxel(_PRTBakeVisibilityFirstVoxel + voxelIndex);
+    uint bits = 0;
+    for (uint bit = 0; bit < PRT_BAKE_VISIBILITY_BITS; bit++)
+    {
+        float3 target;
+        if (!PRTBakeGetVisibilityTarget(voxel, bit, target))
+            continue;
+        float3 toTarget = target - voxel.center;
+        float distance = length(toTarget);
+        if (distance < 1e-3 || !PRTBakeTrace(voxel.center, toTarget / distance, 0.0, distance, false, false, 0).valid)
+            bits |= 1u << bit;
+    }
+    _PRTBakeVisibilityBits[voxelIndex] = bits;
 }
 
 #endif

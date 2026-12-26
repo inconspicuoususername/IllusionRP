@@ -5,6 +5,18 @@ All notable changes to this package will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/en/1.0.0/)
 and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Bake which PRT probes can be seen from where and use it when blending them, so that indirect light no longer leaks through walls. Existing PRT assets must be rebaked.
+
+### Fixed
+
+- Fix PRT surfels bouncing light from the closest probe even when it is behind a wall.
+- Fix PRT light leaking around doorways, where a probe behind a wall can be seen through the opening, and along corners of walls thinner than a visibility voxel.
+- Fix reflection normalization looking up PRT with the reflection direction as if it were the surface normal.
+
 ## [1.4.6] - 2026-12-20
 
 ### Added

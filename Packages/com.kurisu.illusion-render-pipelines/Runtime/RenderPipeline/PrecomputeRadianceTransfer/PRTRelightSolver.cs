@@ -19,8 +19,10 @@ namespace Illusion.Rendering.PRTGI
         public uint Generation { get; private set; }
         public uint[] SectorRevisions { get; }
         public uint[] SectorFrames { get; }
-        public long FixedBytes => (long)ProbeCount * (9 * 16 + 12) + PRTLayoutConstants.Stride + Pyramid.Bytes;
+        public long FixedBytes => (long)ProbeCount * (9 * 16 + 12) + PRTLayoutConstants.Stride + Pyramid.Bytes + Visibility.Bytes;
         public PRTProbePyramid Pyramid { get; }
+        public PRTVisibilityTexture Visibility { get; }
+        public int VisibilitySubdivision { get; }
         public PRTSectorResidency Residency { get; }
         public PRTSectorScheduler Scheduler { get; }
         public float Residual { get; internal set; } = float.NaN;
@@ -45,6 +47,9 @@ namespace Illusion.Rendering.PRTGI
             Residency = new PRTSectorResidency(volume.asset);
             Pyramid = new PRTProbePyramid(Grid);
             Scheduler = new PRTSectorScheduler(volume.asset);
+            VisibilitySubdivision = volume.asset.VisibilitySubdivision;
+            Visibility = VisibilitySubdivision == 0 ? new PRTVisibilityTexture()
+                : new PRTVisibilityTexture(new PRTVisibilityGrid(Grid, VisibilitySubdivision), volume.asset.Visibility);
         }
 
         internal static GraphicsBuffer Upload<T>(T[] values, int stride, string name) where T : struct
@@ -67,6 +72,7 @@ namespace Illusion.Rendering.PRTGI
             Residency.Dispose();
             Previous.Dispose(); Metadata.Dispose(); PreviousMetadata.Dispose(); Ready.Dispose(); Layout.Dispose(); Directions.Dispose();
             Pyramid.Dispose();
+            Visibility.Dispose();
         }
     }
 }

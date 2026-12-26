@@ -48,7 +48,8 @@ namespace Illusion.Rendering.PRTGI
             Run(() => Parallel.ForEach(Enumerable.Range(0, captures.Length).GroupBy(i => SectorIndex(first + i)), group =>
             {
                 foreach (int i in group)
-                    _sectors[group.Key].AddProbe(_localIds[first + i], captures[i].surfels, directions, offsets[i], validity[i]);
+                    _sectors[group.Key].AddProbe(_localIds[first + i], first + i, captures[i].capturePosition, captures[i].surfels, directions,
+                        offsets[i], validity[i]);
             }));
         }
 
@@ -60,14 +61,13 @@ namespace Illusion.Rendering.PRTGI
 
         public PRTSectorData[] Complete()
         {
-            var valid = new List<int>();
-            for (int id = 0; id < Metadata.Length; id++)
-                if ((Metadata[id].validity >> 24) != 0) valid.Add(id);
-            var nearest = new PRTNearestProbe(_grid, valid);
             var result = new PRTSectorData[_sectors.Length];
+            var feedbackProbes = new PRTFeedbackProbes();
+            foreach (SurfelGrid sector in _sectors)
+                feedbackProbes.Add(sector.FeedbackProbes);
             Run(() => Parallel.For(0, result.Length, i =>
             {
-                var sector = _sectors[i].GenerateSector(nearest.Find);
+                var sector = _sectors[i].GenerateSector(feedbackProbes);
                 sector.coordinate = new Vector2Int(i / _columnsZ, i % _columnsZ);
                 sector.probeIds = _ids[i].ToArray();
                 if (sector.surfels.Length == 0)

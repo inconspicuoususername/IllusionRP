@@ -20,7 +20,9 @@ namespace Illusion.Rendering.PRTGI
         public Vector4 cascadeCenter;
         public int4 cascadeMinimum0, cascadeMinimum1, cascadeMinimum2, cascadeMinimum3;
         public int4 cascadeCount0, cascadeCount1, cascadeCount2, cascadeCount3;
-        public const int Stride = 224;
+        public uint visibilitySubdivision;
+        public uint padding0, padding1, padding2;
+        public const int Stride = 240;
         public static readonly int ShaderId = Shader.PropertyToID("PRTProbeVolumeConstants");
 
         // Cascade windows are in level-local node coordinates; level c has spacing * 2^c. The count's w holds a mask of

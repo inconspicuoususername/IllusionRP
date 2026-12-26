@@ -18,9 +18,9 @@ namespace Illusion.Rendering.Editor
         private readonly List<PathTracingRendererRecord> _records = new();
         private readonly List<Matrix4x4> _transforms = new();
         private readonly PathTracingInlineScene _scene = new(opacityMicromaps: false);
-        private readonly PathTracingInlineDispatcher _capture = new(), _placement = new();
+        private readonly PathTracingInlineDispatcher _capture = new(), _placement = new(), _visibility = new();
         private readonly GraphicsBuffer _instances, _geometries, _instanceData, _materialRanges, _culledSubMeshes, _subMeshMaterials, _materials,
-            _previousPositions, _empty4, _empty2, _emptySamples;
+            _previousPositions, _empty4, _empty2, _emptySamples, _emptyVisibility;
         private readonly float _sceneTime;
         private PathTracingInlineDispatcher _last;
         private ulong _dispatchesBefore;
@@ -28,7 +28,8 @@ namespace Illusion.Rendering.Editor
         internal PRTBakeInlineTracer(PRTBakeInstance[] instances, float sceneTime)
         {
             PathTracingInlineRegistry registry = PathTracingInlineRegistry.Instance;
-            if (!registry || registry.PRTBakeCapture?.Compute == null || registry.PRTBakePlacement?.Compute == null)
+            if (!registry || registry.PRTBakeCapture?.Compute == null || registry.PRTBakePlacement?.Compute == null ||
+                registry.PRTBakeVisibility?.Compute == null)
                 throw new InvalidOperationException("PRT baking on Vulkan needs its inline programs. Run Tools/IllusionRP/Generate Inline Evaluators.");
             _sceneTime = sceneTime;
             // The snapshot has one entry per sub-mesh, in order; the scene has one instance per renderer.
@@ -58,6 +59,7 @@ namespace Illusion.Rendering.Editor
             // These throw on an unsupported carrier, so they come before the buffers.
             _capture.SetProgram(registry.PRTBakeCapture);
             _placement.SetProgram(registry.PRTBakePlacement);
+            _visibility.SetProgram(registry.PRTBakeVisibility);
             int count = Mathf.Max(1, _records.Count);
             var data = new PathTracingInstanceData[count];
             for (int i = 0; i < _records.Count; i++)
@@ -76,6 +78,7 @@ namespace Illusion.Rendering.Editor
             _empty4 = Create(GraphicsBuffer.Target.Structured, 1, 16, new uint[4], "PRT Bake Empty");
             _empty2 = Create(GraphicsBuffer.Target.Structured, 1, 8, new uint[2], "PRT Bake Empty Biases");
             _emptySamples = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, PRTCaptureSample.Stride) { name = "PRT Bake Empty Samples" };
+            _emptyVisibility = Create(GraphicsBuffer.Target.Structured, 1, 4, new uint[1], "PRT Bake Empty Visibility");
         }
 
         private static GraphicsBuffer Create<T>(GraphicsBuffer.Target target, int count, int stride, T[] data, string name) where T : struct
@@ -100,6 +103,18 @@ namespace Illusion.Rendering.Editor
             PathTracingShaderTarget shader = Bind(cmd, _placement, probes, _empty4, biases, _emptySamples, placements);
             shader.SetFloat(cmd, ShaderIDs.SearchDistance, searchDistance);
             Dispatch(cmd, _placement, probeCount, 1);
+        }
+
+        public void TraceVisibility(CommandBuffer cmd, GraphicsBuffer probes, PRTVisibilityGrid grid, int firstVoxel, int voxelCount,
+            GraphicsBuffer visibility)
+        {
+            PathTracingShaderTarget shader = Bind(cmd, _visibility, probes, _empty4, _empty2, _emptySamples, _empty4);
+            shader.SetBuffer(cmd, ShaderIDs.Visibility, visibility);
+            shader.SetVector(cmd, ShaderIDs.VisibilityOrigin, PRTBakeVisibilityLayout.Origin(grid));
+            shader.SetVector(cmd, ShaderIDs.VisibilityProbeCount, PRTBakeVisibilityLayout.ProbeCount(grid));
+            shader.SetInt(cmd, ShaderIDs.VisibilityFirstVoxel, firstVoxel);
+            shader.SetInt(cmd, ShaderIDs.VisibilityVoxelCount, voxelCount);
+            Dispatch(cmd, _visibility, PRTBakeVisibilityLayout.DispatchWidth, PRTBakeVisibilityLayout.DispatchHeight(voxelCount));
         }
 
         // The plugin skips a dispatch while the program's pipeline is still being built, leaving the output untouched.
@@ -135,6 +150,7 @@ namespace Illusion.Rendering.Editor
             shader.SetBuffer(cmd, ShaderIDs.Biases, biases);
             shader.SetBuffer(cmd, ShaderIDs.Samples, samples);
             shader.SetBuffer(cmd, ShaderIDs.Placements, placements);
+            shader.SetBuffer(cmd, ShaderIDs.Visibility, _emptyVisibility);
             return shader;
         }
 
@@ -152,9 +168,10 @@ namespace Illusion.Rendering.Editor
         {
             _capture.Dispose();
             _placement.Dispose();
+            _visibility.Dispose();
             _scene.Dispose();
             foreach (GraphicsBuffer buffer in new[] { _instances, _geometries, _instanceData, _materialRanges, _culledSubMeshes, _subMeshMaterials,
-                         _materials, _previousPositions, _empty4, _empty2, _emptySamples })
+                         _materials, _previousPositions, _empty4, _empty2, _emptySamples, _emptyVisibility })
                 buffer.Release();
         }
 
@@ -168,6 +185,11 @@ namespace Illusion.Rendering.Editor
             public static readonly int Biases = Shader.PropertyToID("_PRTBakeBiases");
             public static readonly int Samples = Shader.PropertyToID("_PRTBakeSamples");
             public static readonly int Placements = Shader.PropertyToID("_PRTBakePlacements");
+            public static readonly int Visibility = Shader.PropertyToID("_PRTBakeVisibilityBits");
+            public static readonly int VisibilityOrigin = Shader.PropertyToID("_PRTBakeVisibilityOrigin");
+            public static readonly int VisibilityProbeCount = Shader.PropertyToID("_PRTBakeVisibilityProbeCount");
+            public static readonly int VisibilityFirstVoxel = Shader.PropertyToID("_PRTBakeVisibilityFirstVoxel");
+            public static readonly int VisibilityVoxelCount = Shader.PropertyToID("_PRTBakeVisibilityVoxelCount");
             public static readonly int SampleCount = Shader.PropertyToID("_PRTBakeSampleCount");
             public static readonly int ConeSpread = Shader.PropertyToID("_PRTBakeConeSpread");
             public static readonly int SearchDistance = Shader.PropertyToID("_PRTBakeSearchDistance");

@@ -49,8 +49,8 @@ half SampleProbeVolumeReflectionNormalize(float3 worldPos, float3 normal, float2
         return 1.0f;
     }
     
-    float3 lightingInReflDir = 0;
-    if (!TrySampleProbeVolume(worldPos, reflectionDir, lightingInReflDir))
+    float3 lightingInNormalDir, lightingInReflDir;
+    if (!TrySampleProbeVolumePair(worldPos, normal, reflectionDir, lightingInNormalDir, lightingInReflDir))
         return 1.0f;
     return CalculateNormalizationFactorFromReflectionProbes(lightingInReflDir, normal, worldPos, normalizedScreenSpaceUV);
 #else
@@ -93,13 +93,7 @@ void EvaluateIndirectDiffuseAndReflectionNormalization(float3 positionWS, float3
     if (_coefficientVoxelGridSize != 0 && _reflectionProbeNormalizationFactor.w > 0)
     {
         float3 lightingInReflDir, probeDiffuse;
-        bool valid;
-        if (screenSpaceDiffuse)
-            valid = TrySampleProbeVolume(positionWS, reflectionDir, lightingInReflDir);
-        else
-            valid = TrySampleProbeVolumePair(positionWS, diffuseNormalWS, reflectionDir,
-                probeDiffuse, lightingInReflDir);
-        if (valid)
+        if (TrySampleProbeVolumePair(positionWS, diffuseNormalWS, reflectionDir, probeDiffuse, lightingInReflDir))
         {
             if (!screenSpaceDiffuse) indirectDiffuse = probeDiffuse;
             normalizationFactor = CalculateNormalizationFactorFromReflectionProbes(

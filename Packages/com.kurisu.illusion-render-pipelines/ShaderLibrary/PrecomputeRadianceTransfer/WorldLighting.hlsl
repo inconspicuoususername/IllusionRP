@@ -125,7 +125,7 @@ float PRTWorldVisibility(PRTWorldLight light, uint surfelIndex, float3 positionW
         return float(entry & 0xFFu) / 255.0;
     }
     PRTWorldStat(3);
-    return 0;
+    return 1;
 }
 
 // Diffuse light from a rectangle, without shadows, cookies or barn doors. Matches the Lambert diffuse of

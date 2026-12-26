@@ -31,6 +31,13 @@ namespace Illusion.Rendering.PRTGI
             CancellationToken cancellationToken);
         Task<PRTProbePlacement[]> PlaceProbesAsync(Vector3[] positions, Vector2[] geometryAndRayOriginBiases, float searchDistance,
             CancellationToken cancellationToken);
+
+        /// <summary>
+        /// Traces from every voxel to the eight probes and the six voxels around it.
+        /// Returns the bits described at <see cref="PRTVisibilityGrid.Resolve"/>.
+        /// </summary>
+        /// <param name="capturePositions">Where each probe captured the scene, by probe index.</param>
+        Task<uint[]> TraceVisibilityAsync(PRTVisibilityGrid grid, Vector3[] capturePositions, CancellationToken cancellationToken);
     }
 #endif
 }

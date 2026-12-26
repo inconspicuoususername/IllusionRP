@@ -4,6 +4,7 @@
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/SphericalHarmonics.hlsl"
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/GlobalSamplers.hlsl"
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PrecomputeRadianceTransfer/ProbeVolume.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PrecomputeRadianceTransfer/ProbeVisibility.hlsl"
 
 #ifndef _PRT_GLOBAL_ILLUMINATION
 #define _PRT_GLOBAL_ILLUMINATION 0
@@ -33,7 +34,44 @@ float PRTCascadeBlend(uint cascade, float3 coordinate, int3 minimum, int3 count,
     return weight;
 }
 
-bool SamplePRTCascade(uint cascade, float3 worldPosition, float basis[9], float secondaryBasis[9],
+// Adds the light stored at one point of a cascade's texture. The slot can lie between probes, which blends them.
+void AccumulatePRTProbes(uint cascade, float3 slot, float tapWeight, float basis[9], float secondaryBasis[9],
+    inout float3 diffuse, inout float3 secondaryDiffuse, inout float totalWeight)
+{
+    float depth = float(_prtSlotCount.y * 9 * int(_prtCascadeCount));
+    float3 coordinate = float3((slot.x + 0.5) / _prtSlotCount.x, (slot.z + 0.5) / _prtSlotCount.z,
+        (slot.y + 0.5 + float(cascade * 9u * uint(_prtSlotCount.y))) / depth);
+    [unroll]
+    for (uint coefficient = 0; coefficient < 9u; coefficient++)
+    {
+        float3 sampleCoordinate = coordinate + float3(0, 0, float(coefficient * uint(_prtSlotCount.y)) / depth);
+        float4 sample = tapWeight * _coefficientVoxel3D.SampleLevel(sampler_PRTLinear_RepeatU_RepeatV_ClampW, sampleCoordinate, 0);
+        if (coefficient == 0) totalWeight += sample.a;
+        diffuse += sample.rgb * (basis[coefficient] * kClampedCosineCoefs[coefficient]);
+        secondaryDiffuse += sample.rgb * (secondaryBasis[coefficient] * kClampedCosineCoefs[coefficient]);
+    }
+}
+
+// Blends the eight probes around a point, leaving out the ones that can't light it. The sampler can blend two neighbors along x
+// in any proportion, so this takes four samples per coefficient instead of eight.
+void AccumulateVisiblePRTProbes(uint cascade, float3 slot, float3 rate, float visibility[8], float basis[9], float secondaryBasis[9],
+    inout float3 diffuse, inout float3 secondaryDiffuse, inout float totalWeight)
+{
+    [unroll]
+    for (uint corner = 0; corner < 4u; corner++)
+    {
+        float low = visibility[corner] * PRTCornerWeight(corner, rate);
+        float high = visibility[corner + 4u] * PRTCornerWeight(corner + 4u, rate);
+        float weight = low + high;
+        [branch]
+        if (weight > 1e-6)
+            AccumulatePRTProbes(cascade, slot + float3(PRTCornerOffset(corner)) + float3(high / weight, 0, 0), weight,
+                basis, secondaryBasis, diffuse, secondaryDiffuse, totalWeight);
+    }
+}
+
+// surfacePosition is the point to light, and worldPosition where to look up its probes (PRTVisibilitySamplePosition).
+bool SamplePRTCascade(uint cascade, float3 surfacePosition, float3 normal, float3 worldPosition, float basis[9], float secondaryBasis[9],
     out float3 diffuse, out float3 secondaryDiffuse, out float blend)
 {
     diffuse = 0;
@@ -50,28 +88,40 @@ bool SamplePRTCascade(uint cascade, float3 worldPosition, float basis[9], float 
         ? PRTCascadeBlend(cascade, node, minimum, count, uint(_prtCascadeWindowCount[cascade].w)) : 1.0;
     if (blend <= 0)
         return false;
-    float depth = float(_prtSlotCount.y * 9 * int(_prtCascadeCount));
-    float3 local = float3(PRTPublicationSlot(cell, cascade)) + rate;
-    float3 coordinate = float3((local.x + 0.5) / _prtSlotCount.x, (local.z + 0.5) / _prtSlotCount.z,
-        (local.y + 0.5 + float(cascade * 9u * uint(_prtSlotCount.y))) / depth);
+    float3 slot = float3(PRTPublicationSlot(cell, cascade));
     float totalWeight = 0;
-    [unroll]
-    for (uint coefficient = 0; coefficient < 9u; coefficient++)
+    // Coarser cascades mix probes from both sides of a wall already, so only the finest one can keep them apart.
+    float visibility[8];
+    bool blocked = false;
+    [branch]
+    if (cascade == 0u && PRTHasProbeVisibility())
     {
-        float3 sampleCoordinate = coordinate + float3(0, 0, float(coefficient * uint(_prtSlotCount.y)) / depth);
-        float4 sample = _coefficientVoxel3D.SampleLevel(sampler_PRTLinear_RepeatU_RepeatV_ClampW, sampleCoordinate, 0);
-        if (coefficient == 0) totalWeight = sample.a;
-        diffuse += sample.rgb * (basis[coefficient] * kClampedCosineCoefs[coefficient]);
-        secondaryDiffuse += sample.rgb * (secondaryBasis[coefficient] * kClampedCosineCoefs[coefficient]);
+        uint corner;
+        if (!PRTGetCornerVisibility(node, cell, visibility))
+        {
+            [unroll]
+            for (corner = 0; corner < 8u; corner++)
+                visibility[corner] = 1;
+        }
+        PRTRejectProbesBehindSurface(PRTCascadeCoordinate(surfacePosition, cascade), normal, cell, visibility);
+        [unroll]
+        for (corner = 0; corner < 8u; corner++)
+            blocked = blocked || visibility[corner] < 0.999;
     }
-    if (totalWeight <= 1e-6)
+    [branch]
+    if (blocked)
+        AccumulateVisiblePRTProbes(cascade, slot, rate, visibility, basis, secondaryBasis, diffuse, secondaryDiffuse, totalWeight);
+    else
+        AccumulatePRTProbes(cascade, slot + rate, 1.0, basis, secondaryBasis, diffuse, secondaryDiffuse, totalWeight);
+    if (totalWeight <= 1e-7)
         return false;
     diffuse /= totalWeight;
     secondaryDiffuse /= totalWeight;
     return true;
 }
 
-// contributions holds each cascade's share of the result; it sums to 1 when the function succeeds.
+// Irradiance at a surface point for two directions, of which normal is also the way the surface faces. Pass a zero normal
+// for a point in the air. contributions holds each cascade's share of the result; it sums to 1 when the function succeeds.
 bool TrySampleProbeVolumeCascades(float3 worldPosition, float3 normal, float3 secondaryNormal,
     out float3 diffuse, out float3 secondaryDiffuse, out float4 contributions)
 {
@@ -80,6 +130,8 @@ bool TrySampleProbeVolumeCascades(float3 worldPosition, float3 normal, float3 se
     contributions = 0;
     if (_prtVolumeEnabled == 0u || _prtPublicationGeneration == 0u || _prtCascadeCount == 0u)
         return false;
+    float3 surfacePosition = worldPosition;
+    worldPosition = PRTVisibilitySamplePosition(worldPosition, normal);
     int3 domainCell;
     float3 domainRate;
     if (!PRTInterpolationCell(PRTCascadeCoordinate(worldPosition, 0), 0, _prtGridCount.xyz, domainCell, domainRate))
@@ -93,7 +145,7 @@ bool TrySampleProbeVolumeCascades(float3 worldPosition, float3 normal, float3 se
     {
         float3 cascadeDiffuse, cascadeSecondary;
         float blend;
-        if (!SamplePRTCascade(cascade, worldPosition, basis, secondaryBasis, cascadeDiffuse, cascadeSecondary, blend))
+        if (!SamplePRTCascade(cascade, surfacePosition, normal, worldPosition, basis, secondaryBasis, cascadeDiffuse, cascadeSecondary, blend))
             continue;
         float contribution = (1.0 - accumulated) * blend;
         diffuse += contribution * cascadeDiffuse;

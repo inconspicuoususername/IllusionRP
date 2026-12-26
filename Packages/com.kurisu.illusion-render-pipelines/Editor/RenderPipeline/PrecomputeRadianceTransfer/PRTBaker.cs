@@ -102,6 +102,23 @@ namespace Illusion.Rendering.Editor
             return placements.Select(p => new PRTProbePlacement(p, p.w > 0.5f)).ToArray();
         }
 
+        async Task<uint[]> IPRTBaker.TraceVisibilityAsync(PRTVisibilityGrid grid, Vector3[] capturePositions, CancellationToken token)
+        {
+            var result = new uint[grid.VoxelCount];
+            using var probes = Upload(capturePositions.Select(p => (Vector4)p).ToArray(), 16);
+            using var output = new GraphicsBuffer(GraphicsBuffer.Target.Structured, PRTBakeVisibilityLayout.VoxelsPerBatch, sizeof(uint));
+            for (int first = 0; first < result.Length; first += PRTBakeVisibilityLayout.VoxelsPerBatch)
+            {
+                token.ThrowIfCancellationRequested();
+                int start = first, count = Mathf.Min(PRTBakeVisibilityLayout.VoxelsPerBatch, result.Length - first);
+                OnProgressUpdate?.Invoke($"Trace probe visibility {first:N0}/{result.Length:N0}", 0.9f + 0.05f * first / result.Length);
+                uint[] batch = await Trace<uint>(output, token, "PRT Bake Visibility",
+                    cmd => _tracer.TraceVisibility(cmd, probes, grid, start, count, output));
+                Array.Copy(batch, 0, result, first, count);
+            }
+            return result;
+        }
+
         // Records and reads back one dispatch, again while the tracer reports that it was skipped (pipelines still building).
         private async Task<T[]> Trace<T>(GraphicsBuffer output, CancellationToken token, string name, Action<CommandBuffer> record) where T : struct
         {

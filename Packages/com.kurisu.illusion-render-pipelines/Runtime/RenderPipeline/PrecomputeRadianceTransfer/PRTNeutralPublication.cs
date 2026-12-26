@@ -9,6 +9,7 @@ namespace Illusion.Rendering.PRTGI
     internal sealed class PRTNeutralPublication : IDisposable
     {
         private readonly RTHandle _coefficients;
+        private readonly PRTVisibilityTexture _visibility = new();
         private readonly GraphicsBuffer _layout;
         private readonly ComputeShader _shader;
         private readonly int _clearKernel;
@@ -32,7 +33,7 @@ namespace Illusion.Rendering.PRTGI
         {
             var bindings = new PRTShaderBindings
             {
-                Coefficients = graph.ImportTexture(_coefficients),
+                Coefficients = graph.ImportTexture(_coefficients), Visibility = graph.ImportTexture(_visibility.Handle),
                 Layout = graph.ImportBuffer(_layout), LayoutBuffer = _layout
             };
             if (!_initialized)
@@ -55,6 +56,7 @@ namespace Illusion.Rendering.PRTGI
             bind.Layout = _layout;
             bindings.DeclareReads(builder);
             builder.SetGlobalTextureAfterPass(bindings.Coefficients, Shader.PropertyToID("_coefficientVoxel3D"));
+            builder.SetGlobalTextureAfterPass(bindings.Visibility, PRTVisibilityTexture.ShaderId);
             builder.AllowGlobalStateModification(true);
             builder.AllowPassCulling(false);
             builder.SetRenderFunc(static (NeutralData pass, UnsafeGraphContext context) =>
@@ -68,6 +70,7 @@ namespace Illusion.Rendering.PRTGI
         public void Dispose()
         {
             _coefficients.Release();
+            _visibility.Dispose();
             _layout.Dispose();
         }
     }

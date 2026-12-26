@@ -6,7 +6,7 @@ namespace Illusion.Rendering.Editor
 {
     internal partial class PRTProbeVolumeEditor
     {
-        private SerializedProperty _asset, _bakeSampleCount, _bakeSeed, _surfelMergeDistance, _sectorWidth;
+        private SerializedProperty _asset, _bakeSampleCount, _bakeSeed, _surfelMergeDistance, _sectorWidth, _visibilitySubdivision;
 
         private void InitializeBakeProperties()
         {
@@ -15,6 +15,7 @@ namespace Illusion.Rendering.Editor
             _bakeSeed = Properties.Find(volume => volume.bakeSeed);
             _surfelMergeDistance = Properties.Find(volume => volume.surfelMergeDistance);
             _sectorWidth = Properties.Find(volume => volume.sectorWidth);
+            _visibilitySubdivision = Properties.Find(volume => volume.visibilitySubdivision);
         }
 
         private void DrawBakeSettings()
@@ -26,6 +27,7 @@ namespace Illusion.Rendering.Editor
                 EditorGUILayout.PropertyField(_bakeSeed, Styles.SampleSeed);
                 EditorGUILayout.PropertyField(_surfelMergeDistance, Styles.SurfelMergeDistance);
                 EditorGUILayout.PropertyField(_sectorWidth, Styles.SectorWidth);
+                EditorGUILayout.PropertyField(_visibilitySubdivision, Styles.VisibilitySubdivision);
             }
 
             EditorGUILayout.Space();

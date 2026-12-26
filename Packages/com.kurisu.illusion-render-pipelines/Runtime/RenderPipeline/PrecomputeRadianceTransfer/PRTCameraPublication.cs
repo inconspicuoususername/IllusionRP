@@ -92,11 +92,13 @@ namespace Illusion.Rendering.PRTGI
             LastUsedFrame = PRTRelightFrame.Index;
             var constants = PRTLayoutConstants.Create(_grid, Slots, solver.Generation, cameraPosition, Minimum, Count, _levelCounts);
             constants.enabled = solver.Generation != 0 ? 1u : 0u;
+            constants.visibilitySubdivision = (uint)solver.VisibilitySubdivision;
             BufferHandle layout = graph.ImportBuffer(Constants);
             TextureHandle coefficientTexture = graph.ImportTexture(Coefficients);
+            TextureHandle visibility = graph.ImportTexture(solver.Visibility.Handle);
             frameData.GetOrCreate<PRTShaderResources>().Bindings = new PRTShaderBindings
             {
-                Coefficients = coefficientTexture, Layout = layout, LayoutBuffer = Constants
+                Coefficients = coefficientTexture, Visibility = visibility, Layout = layout, LayoutBuffer = Constants
             };
             using (var builder = graph.AddUnsafePass<LayoutData>("PRT camera cascade layout", out var data))
             {
@@ -199,7 +201,9 @@ namespace Illusion.Rendering.PRTGI
                 data.revisions = revisions;
                 builder.UseBuffer(layout, AccessFlags.Read);
                 builder.UseTexture(coefficientTexture, AccessFlags.Read);
+                builder.UseTexture(visibility, AccessFlags.Read);
                 builder.SetGlobalTextureAfterPass(coefficientTexture, Shader.PropertyToID("_coefficientVoxel3D"));
+                builder.SetGlobalTextureAfterPass(visibility, PRTVisibilityTexture.ShaderId);
                 builder.AllowGlobalStateModification(true);
                 builder.AllowPassCulling(false);
                 builder.SetRenderFunc(static (BindData pass, UnsafeGraphContext context) =>

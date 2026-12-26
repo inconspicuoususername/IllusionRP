@@ -14,7 +14,7 @@ PRT provides diffuse indirect lighting for fixed baked geometry and materials un
 Transport is partitioned into sectors that are relit independently. The workflow is:
 
 1. Snapshot geometry, authored materials and probe placement for an offline bake.
-2. Partition transport into sectors, preserving material and layer boundaries; associate surface feedback with the closest valid baked probe.
+2. Partition transport into sectors, preserving material and layer boundaries; associate surface feedback with the closest valid probe whose rays hit the surface, and record which probes each part of the volume can see.
 3. Bind the completed asset and initialize committed probe state without uploading all sector transport.
 4. Upload and update selected sectors within residency and per-frame work budgets. Prioritize the camera neighborhood while guaranteeing background progress.
 5. Relight complete selected sectors, integrate their probes, then commit their results and publish changed camera-volume regions.
@@ -34,9 +34,11 @@ Virtual offsets trace the captured geometry and do not depend on colliders or mo
 
 Baking requires hardware ray tracing, on DirectX 12 or on Vulkan through io.davud.vulkan-rt and the generated inline programs, and rejects materials without a path tracing pass; runtime shaders carry no bake-only variants. Temporary capture state is restored, cancellation completes outstanding readbacks before releasing their resources, and incomplete work never replaces a valid asset.
 
+Probe visibility is baked on a voxel grid that subdivides every probe cell. A voxel stores one bit per corner probe of its cell, set when nothing blocks the line from the voxel's center to the probe's capture position. Both faces of a surface block, so a voxel inside a solid sees nothing. A voxel that sees none of its probes takes the bits of connected neighboring voxels, restricted to the probes the two share; the connection is traced, so bits never spread through a surface. Invalid probes have no bits. A subdivision of zero bakes no visibility and restores the plain blend.
+
 ## Lighting and visibility snapshots
 
-Relighting selects world-space lights against each sector's geometry bounds, not camera-visible light lists or screen-space clusters. Directional, point, spot and rectangle lights follow raster color, intensity, attenuation and layer conventions. [Rectangle lights](area-lights.md) match the raster area light's Lambert diffuse response and its dimmer, but relight without shadows, because their shadow atlas belongs to a camera, and without barn doors; their bounce can leak through walls within their range. Light cookies are not evaluated; a light with a cookie is diagnosed.
+Relighting selects world-space lights against each sector's geometry bounds, not camera-visible light lists or screen-space clusters. Directional, point, spot and rectangle lights follow raster color, intensity, attenuation and layer conventions. [Rectangle lights](area-lights.md) match the raster area light's Lambert diffuse response, its dimmer and its shadow map, but relight without barn doors. Light cookies are not evaluated; a light with a cookie is diagnosed.
 
 Lighting changes and visibility changes are tracked independently. Color changes retain valid visibility; light identity, geometry of the light, shadow settings and layers invalidate incompatible cached visibility. Cache entries cannot migrate accidentally between lights after reordering.
 
@@ -52,19 +54,21 @@ The renderer owns committed global probe lighting and readiness. Sector resident
 
 Uploading, active and pending-eviction residents all count toward the budget. Eviction preserves visibility asynchronously before release and does not depend on PRT running every frame. A failed preservation is reported and loses only that sector's cached visibility; it never keeps the sector resident or delays others. Reload restores visibility only for the same light and compatible shadow state. A light's position in the GPU table does not identify it across updates. Budget pressure preserves existing publication and reports delayed work instead of uploading the whole world.
 
-Surface feedback uses its nearest baked probe; material shading samples the published camera cascades. Invalid or unready feedback contributes zero. All selected integrations finish reading frame-start state before any sector commit. Publication has no whole-grid copy or CPU-readback gate, and convergence diagnostics never stop continuous lighting updates.
+Surface feedback uses the closest probe that captured the surface, so it never reads light from behind it. All sectors agree on that probe, or their copies of a surface would differ in brightness and step at sector borders; material shading samples the published camera cascades. Invalid or unready feedback contributes zero. All selected integrations finish reading frame-start state before any sector commit. Publication has no whole-grid copy or CPU-readback gate, and convergence diagnostics never stop continuous lighting updates.
 
 A primary Game camera drives updates, with Scene View as a fallback when no Game camera renders. Other cameras publish shared committed results without duplicating relighting. Each camera tracks its own publication changes; moving windows publish only newly covered slots. Bookkeeping advances when recorded publication executes.
 
-Interpolation respects probe validity and intensity and preserves signed lighting until final irradiance evaluation. Positions outside every cascade, missing publications or zero valid weight in every covering cascade use the consumer's fallback; reflection normalization is neutral without coverage. Spatial filtering is an approximation whose error is evaluated separately from solver arithmetic.
+Interpolation respects probe validity, intensity and baked visibility and preserves signed lighting until final irradiance evaluation. Positions outside every cascade, missing publications or zero valid weight in every covering cascade use the consumer's fallback; reflection normalization is neutral without coverage. Spatial filtering is an approximation whose error is evaluated separately from solver arithmetic.
 
 Every eligible camera publishes committed or neutral data even when no sector changes. Reflection/Preview or disabled cameras cannot leave inherited empty state for a later Game camera. Asset replacement resets residency and publications atomically, including ownership of pending work; disabling and re-enabling can recover normally.
+
+Shading looks up lighting one visibility voxel off the surface along its normal, so that a voxel straddling a thin wall is not read from the wrong side. In the finest cascade each probe's interpolation weight is scaled by its visibility, filtered between neighboring voxels of the same cell, and the remaining weights are renormalized. Where no voxel has any bits, all probes count as visible. A neighboring voxel that has no visible probe in common with the voxel closest to the lookup lies in another room and is left out. Probes behind the surface's plane are left out even when they are visible, for example through a doorway; lookups without a surface pass a zero normal to skip this.
 
 ## Camera cascades
 
 Each eligible camera publishes a small number of nested cascades. The finest holds committed probe lighting at the baked spacing; each coarser cascade covers a larger extent at a coarser spacing. Cascades are aligned with the baked grid, follow the camera and are clamped to the baked domain; a cascade adds nothing once a finer one covers the whole domain.
 
-Coarse lighting is a prefilter of committed probe lighting, not separately baked transport. Invalid probes never contribute to it, and a fully invalid neighborhood remains invalid. It follows sector commits incrementally and, like committed probe lighting, survives transport eviction. Coarse cascades are a far-field approximation whose wider support may average lighting across thin occluders, so a coarser cascade never replaces a finer cascade that has valid coverage at a point.
+Coarse lighting is a prefilter of committed probe lighting, not separately baked transport. Invalid probes never contribute to it, and a fully invalid neighborhood remains invalid. It follows sector commits incrementally and, like committed probe lighting, survives transport eviction. Coarse cascades are a far-field approximation whose wider support may average lighting across thin occluders and which ignore probe visibility, so a coarser cascade never replaces a finer cascade that has valid coverage at a point. Interiors need a window whose finest cascade reaches every visible wall.
 
 A window move publishes only newly covered regions, and a sector commit republishes only the regions it intersects. The published content always equals a full rebuild at the same window position.
 

@@ -27,7 +27,8 @@ namespace Illusion.Rendering.Editor
                 ("SH9 Transfers", sectors.Sum(s => (long)s.factors.Length), BrickFactor.Stride),
                 ("Sector Probe Ranges", sectors.Sum(s => (long)s.probes.Length), PRTProbeData.Stride),
                 ("Sector Probe IDs", sectors.Sum(s => (long)s.probeIds.Length), 4),
-                ("Sky Visibility Words", sectors.Sum(s => (long)s.skyVisibility.Length), 4)
+                ("Sky Visibility Words", sectors.Sum(s => (long)s.skyVisibility.Length), 4),
+                ("Probe Visibility Voxels", Target.Visibility.Length, 1)
             };
             long total = buffers.Sum(b => b.count * b.stride);
 

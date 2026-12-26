@@ -82,6 +82,7 @@ namespace Illusion.Rendering
         // Vulkan only: the PRT bake's rays. D3D12 bakes with PRTBakeTrace.raytrace.
         public PathTracing.PathTracingInlineProgram PRTBakeCapture;
         public PathTracing.PathTracingInlineProgram PRTBakePlacement;
+        public PathTracing.PathTracingInlineProgram PRTBakeVisibility;
 
         // Programs other packages declare with PathTracingInlineProgramAttribute.
         public DeclaredProgram[] Declared = Array.Empty<DeclaredProgram>();

@@ -15,6 +15,7 @@ namespace Illusion.Rendering.PRTGI
         [SerializeField, Min(16)] internal int bakeSampleCount = 2048;
         [SerializeField, Range(0.05f, 1f)] internal float surfelMergeDistance = 0.25f;
         [SerializeField] internal uint bakeSeed;
+        [SerializeField, Range(0, PRTVisibilityGrid.MaxSubdivision)] internal int visibilitySubdivision = 6;
         private readonly Dictionary<Vector3, Vector3> _cachedVirtualOffsetPositions = new();
         private static readonly ProfilerMarker TransferMarker = new("PRT Bake Direction Transfer");
 
@@ -45,6 +46,7 @@ namespace Illusion.Rendering.PRTGI
                 }
                 partition.AddProbes(start, captures, directions, offsets, validity);
             }
+            byte[] visibility = await BakeVisibilityAsync(baker, grid, partition.Metadata, token);
             token.ThrowIfCancellationRequested();
             if (!grid.Equals(GetBakeGrid()) || authoringInputs != GetBakeAuthoringInputsSignature())
                 throw new InvalidOperationException("Probe bake settings changed during capture; the asset was not replaced.");
@@ -53,7 +55,19 @@ namespace Illusion.Rendering.PRTGI
             var signature = new PRTBakeSignature { geometry = baker.GeometrySignature, materials = baker.MaterialSignature,
                 settings = settings, backend = baker.BackendName, sampleCount = directions.Length, seed = bakeSeed,
                 sceneTime = baker.SceneTime, authoringInputs = authoringInputs };
-            asset.SetBakedData(grid, signature, baker.GeometryBounds, sectorWidth, partition.Metadata, data);
+            asset.SetBakedData(grid, signature, baker.GeometryBounds, sectorWidth, partition.Metadata, data, visibilitySubdivision, visibility);
+        }
+
+        // Finds out which probes each part of the volume can see. Off when the subdivision is 0.
+        private async Task<byte[]> BakeVisibilityAsync(IPRTBaker baker, PRTProbeGrid grid, PRTProbeMetadata[] probes, CancellationToken token)
+        {
+            if (visibilitySubdivision == 0)
+                return Array.Empty<byte>();
+            var voxels = new PRTVisibilityGrid(grid, visibilitySubdivision);
+            var positions = new Vector3[probes.Length];
+            for (int i = 0; i < positions.Length; i++)
+                positions[i] = grid.GetPosition(i) + probes[i].captureOffset;
+            return voxels.Resolve(await baker.TraceVisibilityAsync(voxels, positions, token), probes);
         }
 
         internal async Task<PRTProbePlacement[]> BakePlacementAsync(IPRTBaker baker, CancellationToken token)
@@ -126,6 +140,7 @@ namespace Illusion.Rendering.PRTGI
             hash.Append(sectorWidth);
             hash.Append(SurfelGrid.DefaultBrickSize); hash.Append(surfelMergeDistance);
             hash.Append(Surfel.Stride); hash.Append(BrickFactor.Stride);
+            hash.Append(visibilitySubdivision);
             foreach (PRTProbeAdjustmentVolume volume in GetPlacementVolumes())
             {
                 if (!volume || volume.mode is PRTProbeAdjustmentMode.IntensityScale or PRTProbeAdjustmentMode.InvalidateProbes) continue;

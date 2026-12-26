@@ -20,7 +20,7 @@ struct Surfel
     uint positionXY;
     uint positionZAlbedoRG;
     uint normalAlbedoB;
-    int nearestProbe;
+    int nearestProbe; // closest probe that can see the surfel, -1 without one
 };
 
 float3 PRTSurfelPosition(Surfel surfel, float3 boundsMin, float3 boundsSize)
@@ -83,6 +83,8 @@ uint _prtCascadeCount;
 float4 _prtCascadeCenter;
 int4 _prtCascadeWindowMin[4];
 int4 _prtCascadeWindowCount[4];
+uint _prtVisibilitySubdivision; // voxels per probe cell in the baked probe visibility, 0 without it
+uint3 _prtLayoutPadding;
 CBUFFER_END
 
 uint PRTProbeIndex(int3 coordinate)

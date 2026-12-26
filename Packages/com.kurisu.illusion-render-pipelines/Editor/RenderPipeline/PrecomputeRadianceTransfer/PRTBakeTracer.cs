@@ -19,6 +19,12 @@ namespace Illusion.Rendering.Editor
         /// </summary>
         void Place(CommandBuffer cmd, GraphicsBuffer probes, GraphicsBuffer biases, int probeCount, float searchDistance, GraphicsBuffer placements);
 
+        /// <summary>
+        /// Writes one uint of visibility bits per voxel, starting at <paramref name="firstVoxel"/>. The probes are the whole grid.
+        /// </summary>
+        void TraceVisibility(CommandBuffer cmd, GraphicsBuffer probes, PRTVisibilityGrid grid, int firstVoxel, int voxelCount,
+            GraphicsBuffer visibility);
+
         // False when the last recorded dispatch was skipped and has to be recorded again.
         bool LastDispatchRan { get; }
     }
@@ -29,11 +35,11 @@ namespace Illusion.Rendering.Editor
     internal sealed class PRTBakeTracer : IPRTBakeTracer
     {
         private const uint SceneMask = 1, SolidMask = 2;
-        private const string CaptureRayGen = "CaptureRayGen", PlacementRayGen = "PlacementRayGen";
+        private const string CaptureRayGen = "CaptureRayGen", PlacementRayGen = "PlacementRayGen", VisibilityRayGen = "VisibilityRayGen";
         private readonly RayTracingShader _shader;
         private readonly RayTracingAccelerationStructure _scene;
         private readonly GraphicsBuffer _instances, _instanceData, _materialRanges, _culledSubMeshes, _subMeshMaterials, _materials,
-            _previousPositions, _empty4, _empty2, _emptySamples;
+            _previousPositions, _empty4, _empty2, _emptySamples, _emptyVisibility;
         private readonly float _sceneTime;
         private bool _built;
 
@@ -82,6 +88,7 @@ namespace Illusion.Rendering.Editor
             _empty4 = Create(GraphicsBuffer.Target.Structured, 1, 16, new uint[4], "PRT Bake Empty");
             _empty2 = Create(GraphicsBuffer.Target.Structured, 1, 8, new uint[2], "PRT Bake Empty Biases");
             _emptySamples = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 1, PRTCaptureSample.Stride) { name = "PRT Bake Empty Samples" };
+            _emptyVisibility = Create(GraphicsBuffer.Target.Structured, 1, 4, new uint[1], "PRT Bake Empty Visibility");
         }
 
         private static GraphicsBuffer Create<T>(GraphicsBuffer.Target target, int count, int stride, T[] data, string name) where T : struct
@@ -110,6 +117,18 @@ namespace Illusion.Rendering.Editor
             Dispatch(cmd, PlacementRayGen, (uint)probeCount, 1);
         }
 
+        public void TraceVisibility(CommandBuffer cmd, GraphicsBuffer probes, PRTVisibilityGrid grid, int firstVoxel, int voxelCount,
+            GraphicsBuffer visibility)
+        {
+            Bind(cmd, probes, _empty4, _empty2, _emptySamples, _empty4);
+            cmd.SetRayTracingBufferParam(_shader, ShaderIDs.Visibility, visibility);
+            cmd.SetRayTracingVectorParam(_shader, ShaderIDs.VisibilityOrigin, PRTBakeVisibilityLayout.Origin(grid));
+            cmd.SetRayTracingVectorParam(_shader, ShaderIDs.VisibilityProbeCount, PRTBakeVisibilityLayout.ProbeCount(grid));
+            cmd.SetRayTracingIntParam(_shader, ShaderIDs.VisibilityFirstVoxel, firstVoxel);
+            cmd.SetRayTracingIntParam(_shader, ShaderIDs.VisibilityVoxelCount, voxelCount);
+            Dispatch(cmd, VisibilityRayGen, PRTBakeVisibilityLayout.DispatchWidth, (uint)PRTBakeVisibilityLayout.DispatchHeight(voxelCount));
+        }
+
         private void Bind(CommandBuffer cmd, GraphicsBuffer probes, GraphicsBuffer directions, GraphicsBuffer biases,
             GraphicsBuffer samples, GraphicsBuffer placements)
         {
@@ -133,6 +152,7 @@ namespace Illusion.Rendering.Editor
             cmd.SetRayTracingBufferParam(_shader, ShaderIDs.Biases, biases);
             cmd.SetRayTracingBufferParam(_shader, ShaderIDs.Samples, samples);
             cmd.SetRayTracingBufferParam(_shader, ShaderIDs.Placements, placements);
+            cmd.SetRayTracingBufferParam(_shader, ShaderIDs.Visibility, _emptyVisibility);
         }
 
         private void Dispatch(CommandBuffer cmd, string rayGen, uint width, uint height)
@@ -165,7 +185,7 @@ namespace Illusion.Rendering.Editor
         {
             _scene.Dispose();
             foreach (GraphicsBuffer buffer in new[] { _instances, _instanceData, _materialRanges, _culledSubMeshes, _subMeshMaterials,
-                         _materials, _previousPositions, _empty4, _empty2, _emptySamples })
+                         _materials, _previousPositions, _empty4, _empty2, _emptySamples, _emptyVisibility })
                 buffer.Release();
         }
 
@@ -178,6 +198,11 @@ namespace Illusion.Rendering.Editor
             public static readonly int Biases = Shader.PropertyToID("_PRTBakeBiases");
             public static readonly int Samples = Shader.PropertyToID("_PRTBakeSamples");
             public static readonly int Placements = Shader.PropertyToID("_PRTBakePlacements");
+            public static readonly int Visibility = Shader.PropertyToID("_PRTBakeVisibilityBits");
+            public static readonly int VisibilityOrigin = Shader.PropertyToID("_PRTBakeVisibilityOrigin");
+            public static readonly int VisibilityProbeCount = Shader.PropertyToID("_PRTBakeVisibilityProbeCount");
+            public static readonly int VisibilityFirstVoxel = Shader.PropertyToID("_PRTBakeVisibilityFirstVoxel");
+            public static readonly int VisibilityVoxelCount = Shader.PropertyToID("_PRTBakeVisibilityVoxelCount");
             public static readonly int SampleCount = Shader.PropertyToID("_PRTBakeSampleCount");
             public static readonly int ConeSpread = Shader.PropertyToID("_PRTBakeConeSpread");
             public static readonly int SearchDistance = Shader.PropertyToID("_PRTBakeSearchDistance");

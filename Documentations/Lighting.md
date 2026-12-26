@@ -466,7 +466,7 @@ The line below the grid summarizes the probe count, the covered extent and the r
 
 | Property | Description |
 |----------|-------------|
-| **Camera Window** | Probes per axis in each camera cascade. Clamped to the probe count. |
+| **Camera Window** | Probes per axis in each camera cascade. Clamped to the probe count. Only the finest cascade keeps light from leaking through walls, so in an interior make it cover the whole volume if it can: set it to the **Probe Count**. |
 | **Cascades** | Number of nested camera windows (1-4). Each cascade doubles the probe spacing, so distant geometry still receives prefiltered PRT lighting. Coarser cascades are skipped once a finer one covers the whole volume. |
 | **Sectors Per Frame** | Maximum number of sectors relit each frame. |
 | **Upload Budget (MiB)** | Maximum sector transport uploaded to the GPU each frame. |
@@ -494,6 +494,7 @@ To see which cascade lights each pixel, enable **PRT Cascades** under **Illusion
 | **Sampling Seed** | Seed of the deterministic sample directions. |
 | **Surfel Merge Distance** | Size of the cells that merge captured surface samples into surfels. Larger cells relight faster and store less, but blur lighting detail. |
 | **Sector Size** | Probe columns per sector along X and Z. Smaller sectors stream at a finer granularity. |
+| **Wall Detail** | How finely the bake records which probes can be seen from where, so that light does not leak through walls. **Probe Spacing** divided by this should be about 0.5 m. Memory grows with its cube: at 3 m spacing, 6 takes about 0.2 KB per probe. 0 turns it off. |
 
 ## Baking Workflow
 
