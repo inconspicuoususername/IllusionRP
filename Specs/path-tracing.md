@@ -59,7 +59,7 @@ Use existing renderers, meshes, materials and property overrides with their orig
 | Hair | Card geometry with fiber-direction scattering and card-volume color semantics. |
 | Unlit | Presentation color and emission, without a lit scattering model. |
 
-[PRT baking](precomputed-radiance-transfer.md) shades its first hits with the same material evaluation, binding only the hit tables, not camera or frame state.
+[PRT baking](../Packages/io.davud.gi/Specs~/precomputed-radiance-transfer.md) shades its first hits with the same material evaluation, binding only the hit tables, not camera or frame state.
 
 Coverage decides whether a hit exists; physical transmission decides scattering after acceptance. Main, shadow and subsurface rays preserve the material's coverage contract. Shadow rays continue straight through uncovered/transmitting portions with colored transmission. Coverage samples its textures at their finest level, whatever the distance and angle at which a ray meets the surface, so the geometry a ray can hit does not depend on how it is traced; shading inputs follow the ray's footprint.
 

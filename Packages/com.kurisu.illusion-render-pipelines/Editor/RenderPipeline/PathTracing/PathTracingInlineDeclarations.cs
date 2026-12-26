@@ -9,10 +9,12 @@ namespace Illusion.Rendering.Editor
     // The inline programs that loaded assemblies declare with PathTracingInlineProgramAttribute.
     internal static class PathTracingInlineDeclarations
     {
-        public static PathTracingInlineProgramAttribute[] All()
+        // The programs to generate for a backend.
+        public static PathTracingInlineProgramAttribute[] All(bool vulkan)
         {
             var declared = AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic)
                 .SelectMany(a => a.GetCustomAttributes<PathTracingInlineProgramAttribute>())
+                .Where(d => vulkan || !d.VulkanOnly)
                 .OrderBy(d => d.Name, StringComparer.Ordinal).ToArray();
             var duplicate = declared.GroupBy(d => d.Name).FirstOrDefault(g => g.Count() > 1);
             if (duplicate != null)

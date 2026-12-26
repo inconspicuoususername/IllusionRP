@@ -297,7 +297,10 @@ namespace Illusion.Rendering
 
         private PostProcessingPostPass _processingPostPass;
 
-        private PRTRelightPass _prtRelightPass;
+        // PRT global illumination, if a package provides it. The neutral pass stands in for it otherwise.
+        private IPrecomputedLighting _precomputedLighting;
+
+        private PRTNeutralPass _prtNeutralPass;
 
         private SetKeywordPass _enablePRTGIPass;
 
@@ -313,8 +316,6 @@ namespace Illusion.Rendering
         private TransparentSSRDebugPass _transparentSSRDebugPass;
 
         private AreaLights.AreaLightShadowAtlasDebugPass _areaLightShadowAtlasDebugPass;
-
-        private PRTCascadeDebugPass _prtCascadeDebugPass;
 
         private RayTracedGIDebugPass _rayTracedGIDebugPass;
 #endif
@@ -372,7 +373,8 @@ namespace Illusion.Rendering
             _disableSSAOPass = new SetKeywordPass(ShaderKeywordStrings.ScreenSpaceOcclusion, false, RenderPassEvent.BeforeRendering);
 
 
-            _prtRelightPass = new PRTRelightPass(_rendererData);
+            _precomputedLighting = ExternalPrecomputedLighting.Factory?.Invoke(_rendererData);
+            _prtNeutralPass = new PRTNeutralPass();
             _enablePRTGIPass = new SetKeywordPass(IllusionShaderKeywords._PRT_GLOBAL_ILLUMINATION, true, RenderPassEvent.BeforeRendering);
             _disablePRTGIPass = new SetKeywordPass(IllusionShaderKeywords._PRT_GLOBAL_ILLUMINATION, false, RenderPassEvent.BeforeRendering);
 
@@ -430,7 +432,6 @@ namespace Illusion.Rendering
             _transparentSSRDebugPass = new TransparentSSRDebugPass(_rendererData);
             _rayTracedGIDebugPass = new RayTracedGIDebugPass(_rendererData);
             _areaLightShadowAtlasDebugPass = new AreaLights.AreaLightShadowAtlasDebugPass();
-            _prtCascadeDebugPass = new PRTCascadeDebugPass();
             IllusionDebugPanels.Register(this);
 #endif
         }
@@ -551,8 +552,7 @@ namespace Illusion.Rendering
             bool usePrecomputedRadianceTransfer = config.EnablePrecomputedRadianceTransferGlobalIllumination
                                                   && precomputedRadianceTransferGI 
                                                   && !isPreviewCamera;
-            bool hasValidVolume = PRTVolumeManager.ProbeVolume && PRTVolumeManager.ProbeVolume.IsActivate();
-            _rendererData.SampleProbeVolumes = usePrecomputedRadianceTransfer && hasValidVolume;
+            _rendererData.SampleProbeVolumes = usePrecomputedRadianceTransfer && _precomputedLighting is { HasLighting: true };
 
             bool useForwardGBuffer = !isDeferred; // Replace DepthNormal with ForwardGBuffer in Forward/Forward+.
             bool useDepthPyramid = useAmbientOcclusion || useScreenSpaceReflection
@@ -621,7 +621,7 @@ namespace Illusion.Rendering
                 ? _enableScreenSpaceGlobalIlluminationPass : _disableScreenSpaceGlobalIlluminationPass);
             renderer.EnqueuePass(isDeferred ? _enableDeferredPass : _disableDeferredPass);
             renderer.EnqueuePass(_wetSurfaceResetPass);
-            renderer.EnqueuePass(precomputedRadianceTransferGI ? _enablePRTGIPass : _disablePRTGIPass);
+            renderer.EnqueuePass(precomputedRadianceTransferGI && _precomputedLighting != null ? _enablePRTGIPass : _disablePRTGIPass);
             renderer.EnqueuePass(fragmentShadowBias ? _enableFragmentShadowBiasPass : _disableFragmentShadowBiasPass);
             // @IllusionRP: the tier keyword stays resident while the feature is on; volume / config only zero the light count.
             bool areaShadowKeyword = areaLights && !isDeferred;
@@ -711,8 +711,10 @@ namespace Illusion.Rendering
                 }
             }
 
-            _prtRelightPass.FragmentShadowBias = fragmentShadowBias;
-            renderer.EnqueuePass(_prtRelightPass);
+            if (_precomputedLighting != null)
+                _precomputedLighting.EnqueuePasses(renderer, fragmentShadowBias);
+            else
+                renderer.EnqueuePass(_prtNeutralPass);
 
             // AfterRenderingGBuffer
             renderer.EnqueuePass(_screenSpaceShadowsPass);
@@ -819,10 +821,6 @@ namespace Illusion.Rendering
             if (useRayTracedGlobalIllumination && !useExternalRayTracedLighting && config.RayTracedGlobalIlluminationDebugView != RayTracedGIDebugView.None)
             {
                 renderer.EnqueuePass(_rayTracedGIDebugPass);
-            }
-            if (config.EnablePRTCascadesDebug && _rendererData.SampleProbeVolumes)
-            {
-                renderer.EnqueuePass(_prtCascadeDebugPass);
             }
 #endif
             // AfterRenderingPostProcessing
@@ -963,7 +961,8 @@ namespace Illusion.Rendering
             SafeDispose(ref _copyHistoryColorPass);
             SafeDispose(ref _colorPyramidPass);
             SafeDispose(ref _exposurePass);
-            SafeDispose(ref _prtRelightPass);
+            SafeDispose(ref _precomputedLighting);
+            SafeDispose(ref _prtNeutralPass);
             SafeDispose(ref _setupPass);
             SafeDispose(ref _dlssNeuralRenderingBackend);
             DisposeRayTracingPasses();
@@ -974,7 +973,6 @@ namespace Illusion.Rendering
             SafeDispose(ref _transparentSSRDebugPass);
             SafeDispose(ref _rayTracedGIDebugPass);
             SafeDispose(ref _areaLightShadowAtlasDebugPass);
-            SafeDispose(ref _prtCascadeDebugPass);
             SafeDispose(ref _motionVectorsDebugPass);
             SafeDispose(ref _exposureDebugPass);
 #endif

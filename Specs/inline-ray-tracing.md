@@ -29,7 +29,7 @@ Inline ray tracing traces ray traced global illumination (RTGI) and path tracing
 
 ## Non-goals
 
-- PRT baking. It keeps Unity ray tracing shaders.
+- PRT baking on Direct3D 12. It keeps Unity ray tracing shaders; on Vulkan, `io.davud.gi` declares its programs like any other package.
 - A unified or hand-written evaluator of material shading that replaces the materials' own `PathTracing` source. Coverage that follows the standard model is evaluated from captured material data instead (see [Standard coverage](#standard-coverage)); it is not a separate model of the material.
 - Baked material atlases, averaged material colors, screen-space coverage approximations, or any other precomputation that stands in for evaluating a material at the hit. [Opacity micromaps](#opacity-micromaps) are not such a substitute: they only skip candidates whose evaluation could not change the outcome.
 - A hit-shader path for RTGI or path tracing.

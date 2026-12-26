@@ -6,57 +6,55 @@ using UnityEngine.Rendering.RenderGraphModule;
 
 namespace Illusion.Rendering.PRTGI
 {
+    /// <summary>
+    /// Empty PRT bindings, for cameras and moments without PRT lighting. Shaders that declare the textures need them bound.
+    /// </summary>
     internal sealed class PRTNeutralPublication : IDisposable
     {
-        private readonly RTHandle _coefficients;
-        private readonly PRTVisibilityTexture _visibility = new();
+        private readonly Texture3D _coefficientTexture, _visibilityTexture;
+        private readonly RTHandle _coefficients, _visibility;
         private readonly GraphicsBuffer _layout;
-        private readonly ComputeShader _shader;
-        private readonly int _clearKernel;
-        private bool _initialized;
 
-        internal PRTNeutralPublication(ComputeShader shader)
+        internal PRTNeutralPublication()
         {
-            _shader = shader;
-            _clearKernel = shader.FindKernel("CSClearPublication");
-            _coefficients = RTHandles.Alloc(1, 1, slices: 9, dimension: TextureDimension.Tex3D,
-                colorFormat: GraphicsFormat.R16G16B16A16_SFloat, enableRandomWrite: true, filterMode: FilterMode.Point,
-                wrapMode: TextureWrapMode.Clamp, name: "PRT neutral SH");
+            // One probe: nine coefficients in depth.
+            _coefficientTexture = CreateEmpty(9, GraphicsFormat.R16G16B16A16_SFloat, 8, "PRT neutral SH");
+            _visibilityTexture = CreateEmpty(1, GraphicsFormat.R8_UNorm, 1, "PRT neutral visibility");
+            _coefficients = RTHandles.Alloc(_coefficientTexture);
+            _visibility = RTHandles.Alloc(_visibilityTexture);
             _layout = PRTLayoutConstants.Allocate();
             _layout.SetData(new PRTLayoutConstants[1]);
         }
 
-        private sealed class ClearData { internal PRTNeutralPublication Owner; }
+        private static Texture3D CreateEmpty(int depth, GraphicsFormat format, int bytesPerTexel, string name)
+        {
+            var texture = new Texture3D(1, 1, depth, format, TextureCreationFlags.None)
+            {
+                name = name,
+                hideFlags = HideFlags.HideAndDontSave,
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp
+            };
+            texture.SetPixelData(new byte[depth * bytesPerTexel], 0);
+            texture.Apply(false, true);
+            return texture;
+        }
+
         private sealed class NeutralData { internal GraphicsBuffer Layout; }
 
         internal void Record(RenderGraph graph, ContextContainer frameData)
         {
             var bindings = new PRTShaderBindings
             {
-                Coefficients = graph.ImportTexture(_coefficients), Visibility = graph.ImportTexture(_visibility.Handle),
+                Coefficients = graph.ImportTexture(_coefficients), Visibility = graph.ImportTexture(_visibility),
                 Layout = graph.ImportBuffer(_layout), LayoutBuffer = _layout
             };
-            if (!_initialized)
-            {
-                using var clear = graph.AddUnsafePass<ClearData>("PRT initialize neutral UAVs", out var data);
-                data.Owner = this;
-                clear.UseTexture(bindings.Coefficients, AccessFlags.Write);
-                clear.AllowPassCulling(false);
-                clear.SetRenderFunc(static (ClearData pass, UnsafeGraphContext context) =>
-                {
-                    var command = CommandBufferHelpers.GetNativeCommandBuffer(context.cmd);
-                    var owner = pass.Owner;
-                    command.SetComputeTextureParam(owner._shader, owner._clearKernel, "_coefficientVoxel3D", owner._coefficients.rt);
-                    command.DispatchCompute(owner._shader, owner._clearKernel, 1, 1, 1);
-                    owner._initialized = true;
-                });
-            }
             frameData.GetOrCreate<PRTShaderResources>().Bindings = bindings;
             using var builder = graph.AddUnsafePass<NeutralData>("PRT empty camera publication", out var bind);
             bind.Layout = _layout;
             bindings.DeclareReads(builder);
-            builder.SetGlobalTextureAfterPass(bindings.Coefficients, Shader.PropertyToID("_coefficientVoxel3D"));
-            builder.SetGlobalTextureAfterPass(bindings.Visibility, PRTVisibilityTexture.ShaderId);
+            builder.SetGlobalTextureAfterPass(bindings.Coefficients, PRTShaderBindings.CoefficientsId);
+            builder.SetGlobalTextureAfterPass(bindings.Visibility, PRTShaderBindings.VisibilityId);
             builder.AllowGlobalStateModification(true);
             builder.AllowPassCulling(false);
             builder.SetRenderFunc(static (NeutralData pass, UnsafeGraphContext context) =>
@@ -70,7 +68,9 @@ namespace Illusion.Rendering.PRTGI
         public void Dispose()
         {
             _coefficients.Release();
-            _visibility.Dispose();
+            _visibility.Release();
+            CoreUtils.Destroy(_coefficientTexture);
+            CoreUtils.Destroy(_visibilityTexture);
             _layout.Dispose();
         }
     }

@@ -46,7 +46,7 @@ Keep an interface or resource name only when it identifies a necessary integrati
 | [World Scale](world-scale.md) | Conversion between logical world lengths and Unity world units. |
 | [Ray Tracing Scene](ray-tracing-scene.md) | The acceleration structure scene shared by path tracing and ray traced global illumination: ownership, participation, updates and lifetime. |
 | [Path Tracing](path-tracing.md) | Reference and Realtime modes, Unity material evaluation, IllusionRP scattering models and RTXPT integration. |
-| [Precomputed Radiance Transfer](precomputed-radiance-transfer.md) | Transport baking, sector scheduling, world lighting, cached visibility and per-camera publication. |
+| [Precomputed Radiance Transfer](../Packages/io.davud.gi/Specs~/precomputed-radiance-transfer.md) | Transport baking, sector scheduling, world lighting, cached visibility and per-camera publication. |
 | [Ray Traced Global Illumination](ray-traced-global-illumination.md) | Indirect diffuse and specular for raster cameras: receivers, secondary surfaces, radiance cache, ReSTIR GI resampling, NRD denoising and composition. |
 | [Inline Ray Tracing](inline-ray-tracing.md) | RTGI and path tracing without Unity hit groups: native ray generation programs with ray query traversal and inline coverage, material modules shaded after reordering, the scene resource table and evaluation from each material's own `PathTracing` source. |
 | [ASE Shader Workflow](ase-shader-workflow.md) | Ownership of templates, graphs, functions and generated shaders, and export convergence. |

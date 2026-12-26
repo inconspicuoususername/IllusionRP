@@ -42,7 +42,7 @@ The renderer resource asset references the shaders, lookup textures and meshes r
 | Ray tracing scene | Renderer-level [scene service](ray-tracing-scene.md) → path tracing and ray traced global illumination. |
 | Wet mask and coverage | Registered volumes → wet surface response and screen-space surface updates. |
 | Transparent depth, refraction and water data | [Transparency](transparency.md) → transparent material and composition stages. |
-| PRT publication | Committed relighting → material sampling; transport residency and camera publication are separate lifetimes. See [PRT](precomputed-radiance-transfer.md). |
+| PRT publication | Committed relighting → material sampling; transport residency and camera publication are separate lifetimes. See [PRT](../Packages/io.davud.gi/Specs~/precomputed-radiance-transfer.md). |
 
 Producer and consumer must agree on resource meaning, coordinate space and encoding. Internal scratch formats and buffer layouts belong to source code, not this specification.
 

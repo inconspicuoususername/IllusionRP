@@ -19,6 +19,9 @@ namespace Illusion.Rendering.PathTracing
         // Whether the program uses 16-bit types (-enable-16bit-types).
         public bool Native16 { get; set; }
 
+        // Whether only the Vulkan backend needs the program, for example because Direct3D 12 has a ray tracing shader for it.
+        public bool VulkanOnly { get; set; }
+
         public PathTracingInlineProgramAttribute(string name, string consumer, string entry)
         {
             Name = name;

@@ -432,6 +432,8 @@ Darkens direct lighting from normal-map detail on directional lights. Add **Illu
 
 Precomputed Radiance Transfer Global Illumination (PRTGI) provides stable, low-frequency dynamic indirect lighting by baking transport into probe volumes and relighting them from the current shadow maps. It fits large outdoor environments and combines with SSGI for the local bounce.
 
+> PRTGI is in the `io.davud.gi` package. Without it, the renderer feature's PRT options have no effect.
+
 ## Setting Up a PRT Probe Volume
 
 To use PRTGI, you need to create a PRT Probe Volume component in your scene:

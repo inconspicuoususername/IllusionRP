@@ -44,11 +44,9 @@ namespace Illusion.Rendering.Editor
                 new("InlineTemporalResampling", resampling, "RayTracedGITemporalResamplingPixel", false, p => registry.TemporalResampling = p),
                 new("InlineSpatialResampling", resampling, "RayTracedGISpatialResamplingPixel", false, p => registry.SpatialResampling = p),
                 new("InlineFinalShading", resampling, "RayTracedGIFinalShadingPixel", false, p => registry.FinalShading = p),
-                new("InlinePRTBakeCapture", Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl", "PRTBakeCapture", false, p => registry.PRTBakeCapture = p),
-                new("InlinePRTBakePlacement", Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl", "PRTBakePlacement", false, p => registry.PRTBakePlacement = p),
             };
             var declared = new List<PathTracingInlineRegistry.DeclaredProgram>();
-            foreach (var d in PathTracingInlineDeclarations.All())
+            foreach (var d in PathTracingInlineDeclarations.All(vulkan: true))
             {
                 var entry = new PathTracingInlineRegistry.DeclaredProgram { Name = d.Name };
                 declared.Add(entry);

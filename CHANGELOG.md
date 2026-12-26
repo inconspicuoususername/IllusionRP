@@ -11,6 +11,11 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 - Bake which PRT probes can be seen from where and use it when blending them, so that indirect light no longer leaks through walls. Existing PRT assets must be rebaked.
 
+### Changed
+
+- Move PRT global illumination to the `io.davud.gi` package, which plugs in through `IPrecomputedLighting`. IllusionRP keeps the shader lookup and publishes empty data without the package.
+- Rename `io.davud.restir-gi` to `io.davud.gi`, which now has both techniques.
+
 ### Fixed
 
 - Fix PRT surfels bouncing light from the closest probe even when it is behind a wall.

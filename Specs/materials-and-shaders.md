@@ -78,7 +78,7 @@ The renderer draws enabled Forward GBuffer passes before screen-space lighting. 
 
 Every contributing pass matches main-color geometry, coverage, LOD transitions and culling. Non-depth-writing alpha-blended surfaces do not contribute. Opaque, alpha-tested and explicitly depth-writing dithered coverage can. Opaque-queue Hair cores contribute their core coverage. Optional graph overrides may simplify screen-space normal and smoothness but cannot change coverage, stencil or depth.
 
-Wet surfaces extend the surface description and update it before screen-space consumers; see [Wet Surface Decals](wet-surface-decals.md). [PRT baking](precomputed-radiance-transfer.md) reuses authored material inputs through the path tracing pass and keeps its output separate from normal rendering.
+Wet surfaces extend the surface description and update it before screen-space consumers; see [Wet Surface Decals](wet-surface-decals.md). [PRT baking](../Packages/io.davud.gi/Specs~/precomputed-radiance-transfer.md) reuses authored material inputs through the path tracing pass and keeps its output separate from normal rendering.
 
 ## Screen-space receivers
 

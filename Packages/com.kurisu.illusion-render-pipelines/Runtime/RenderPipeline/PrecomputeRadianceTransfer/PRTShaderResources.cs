@@ -4,8 +4,14 @@ using UnityEngine.Rendering.RenderGraphModule;
 
 namespace Illusion.Rendering.PRTGI
 {
+    /// <summary>
+    /// The published PRT lighting of a camera, read by EvaluateProbeVolume.hlsl.
+    /// </summary>
     internal struct PRTShaderBindings
     {
+        internal static readonly int CoefficientsId = Shader.PropertyToID("_coefficientVoxel3D");
+        internal static readonly int VisibilityId = Shader.PropertyToID("_prtProbeVisibility");
+
         internal TextureHandle Coefficients;
         internal TextureHandle Visibility;
         internal BufferHandle Layout;
@@ -20,8 +26,8 @@ namespace Illusion.Rendering.PRTGI
 
         internal void Bind(ComputeCommandBuffer command, ComputeShader shader, int kernel)
         {
-            command.SetComputeTextureParam(shader, kernel, Shader.PropertyToID("_coefficientVoxel3D"), Coefficients);
-            command.SetComputeTextureParam(shader, kernel, PRTVisibilityTexture.ShaderId, Visibility);
+            command.SetComputeTextureParam(shader, kernel, CoefficientsId, Coefficients);
+            command.SetComputeTextureParam(shader, kernel, VisibilityId, Visibility);
             command.SetComputeConstantBufferParam(shader, PRTLayoutConstants.ShaderId, LayoutBuffer, 0, PRTLayoutConstants.Stride);
         }
     }

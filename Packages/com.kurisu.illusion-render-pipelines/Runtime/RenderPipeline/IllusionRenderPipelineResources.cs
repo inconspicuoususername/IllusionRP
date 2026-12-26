@@ -106,16 +106,6 @@ namespace Illusion.Rendering
 
         public ComputeShader copyChannelCS;
 
-        public ComputeShader prtBrickRelightCS;
-
-        public ComputeShader prtProbeRelightCS;
-
-#if UNITY_EDITOR
-        public UnityEngine.Rendering.RayTracingShader prtBakeTraceRS;
-
-        public ComputeShader reflectionProbeSampleCS;
-#endif
-
         public ComputeShader volumetricFogRaymarchCS;
 
         public ComputeShader volumetricFogBlurCS;

@@ -1,0 +1,20 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 310a69d87f064285ada29f86d67889ba, type: 3}
+  m_Name: PRTResources
+  m_EditorClassIdentifier: 
+  brickRelight: {fileID: 7200000, guid: b1f6253decf2ab64f8999b858a65ee5b, type: 3}
+  probeRelight: {fileID: 7200000, guid: c4e4013646393af4b8004d205e0be036, type: 3}
+  probeDebug: {fileID: 4800000, guid: 3a346eaec0fb7784198d37ce23b5f1f6, type: 3}
+  cascadeDebug: {fileID: 4800000, guid: b3e540ee36510cd4e842e17078f60813, type: 3}
+  bakeTrace: {fileID: 4807578003741378534, guid: 3f6a1c9e2b7d4e58a0c4d2f1e8b93a71, type: 3}
+  reflectionProbeSample: {fileID: 7200000, guid: 3059759fa8654864926090e1c50cdca9, type: 3}

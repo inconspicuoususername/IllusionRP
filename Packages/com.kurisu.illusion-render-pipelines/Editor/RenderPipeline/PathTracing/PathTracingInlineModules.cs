@@ -29,7 +29,6 @@ namespace Illusion.Rendering.Editor
         private const string Build = Shaders + "PathTracing/PathTracingBuild.hlsl";
         private const string Fill = Shaders + "PathTracing/PathTracingFill.hlsl";
         private const string Resampling = Library + "RayTracedGlobalIllumination/RayTracedGIInlineResampling.hlsl";
-        private const string PRTBake = Shaders + "PrecomputeRadianceTransfer/PRTBakeTraceInline.hlsl";
 
         internal const string TableInclude = "#include \"" + Table + "\"\n";
 
@@ -62,19 +61,18 @@ namespace Illusion.Rendering.Editor
             Func<string, string, string> preprocess, DxcCompiler compiler, List<string> arguments, string rulesVersion, bool vulkan = false)
         {
             string toolchain = DxcCompiler.ToolchainVersion + (vulkan ? "-vulkan-callables-1" : "");
-            var declared = PathTracingInlineDeclarations.All();
+            var declared = PathTracingInlineDeclarations.All(vulkan);
             var sourceRoots = new List<string>
             {
                 PathTracingInlineGenerator.PreludeInclude, Table, Traversal, PerformanceSamples, QualitySamples, RadianceCacheUpdate, Reference, Build, Fill, Resampling
             };
-            sourceRoots.Add(vulkan ? PRTBake : NvidiaExtensions);
+            if (!vulkan) sourceRoots.Add(NvidiaExtensions);
             sourceRoots.AddRange(declared.Select(d => d.Consumer));
             var sources = new PathTracingInlineSources(sourceRoots);
             string key = Hash128.Compute(Version + rulesVersion + toolchain + string.Join(" ", arguments) + shared +
                 string.Concat(materials.Select(m => m.Body + m.AnyHitBody)) + sources.Contents + File.ReadAllText(PathTracingInlineGenerator.AnyHitEvaluatorsPath) +
                 PathTracingInlineDeclarations.Key(declared)).ToString();
             var shading = new[] { registry.Performance, registry.Quality, registry.CacheUpdate, registry.Reference, registry.Build, registry.Fill };
-            if (vulkan) shading = shading.Concat(new[] { registry.PRTBakeCapture, registry.PRTBakePlacement, registry.PRTBakeVisibility }).ToArray();
             var visibility = new[] { registry.TemporalResampling, registry.SpatialResampling, registry.FinalShading };
             if (declared.Any(d => registry.Find(d.Name) == null))
                 registry.ModulesHash = null;
@@ -153,12 +151,6 @@ namespace Illusion.Rendering.Editor
             registry.TemporalResampling = Program("InlineTemporalResampling", Resampling, "RayTracedGITemporalResamplingPixel", materialModules: false);
             registry.SpatialResampling = Program("InlineSpatialResampling", Resampling, "RayTracedGISpatialResamplingPixel", materialModules: false);
             registry.FinalShading = Program("InlineFinalShading", Resampling, "RayTracedGIFinalShadingPixel", materialModules: false);
-            if (vulkan)
-            {
-                registry.PRTBakeCapture = Program("InlinePRTBakeCapture", PRTBake, "PRTBakeCapture");
-                registry.PRTBakePlacement = Program("InlinePRTBakePlacement", PRTBake, "PRTBakePlacement");
-                registry.PRTBakeVisibility = Program("InlinePRTBakeVisibility", PRTBake, "PRTBakeVisibility");
-            }
             registry.Declared = declared.Select(d => new PathTracingInlineRegistry.DeclaredProgram
             {
                 Name = d.Name,

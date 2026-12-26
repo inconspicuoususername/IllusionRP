@@ -1,0 +1,14 @@
+{
+  "name": "io.davud.gi",
+  "version": "0.2.0",
+  "displayName": "GI for IllusionRP",
+  "description": "Global illumination for IllusionRP: ReSTIR GI with ray tracing, and precomputed radiance transfer (PRT) with baked probe visibility for machines without it.",
+  "unity": "6000.3",
+  "dependencies": {
+    "com.kurisu.illusion-render-pipelines": "1.4.6"
+  },
+  "author": {
+    "name": "davud"
+  },
+  "license": "SEE LICENSE IN LICENSE.md"
+}

@@ -31,7 +31,7 @@ A native pipeline library owns an immutable copy of its serialized input for its
 
 Work requires serialized capability, runtime permission, active Volume where applicable, eligible camera and supported rendering path/device. Post effects additionally require pipeline and camera post-processing. Compute preference never overrides missing compute support.
 
-Turning off a feature skips its work while preserving neutral publication, state reset and history invalidation. Runtime and Volume controls cannot enable a capability removed from the build. Feature-specific eligibility belongs to its specification; [Transparency](transparency.md), [PRT](precomputed-radiance-transfer.md), [Ray Traced Global Illumination](ray-traced-global-illumination.md), [Area Lights](area-lights.md) and [Wet Surfaces](wet-surface-decals.md) define their producer chains.
+Turning off a feature skips its work while preserving neutral publication, state reset and history invalidation. Runtime and Volume controls cannot enable a capability removed from the build. Feature-specific eligibility belongs to its specification; [Transparency](transparency.md), [PRT](../Packages/io.davud.gi/Specs~/precomputed-radiance-transfer.md), [Ray Traced Global Illumination](ray-traced-global-illumination.md), [Area Lights](area-lights.md) and [Wet Surfaces](wet-surface-decals.md) define their producer chains.
 
 ## Global state
 
