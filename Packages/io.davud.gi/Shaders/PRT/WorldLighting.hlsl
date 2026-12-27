@@ -14,6 +14,12 @@
 #define PRT_WORLD_LIGHT_SPOT 2
 #define PRT_WORLD_LIGHT_RECTANGLE 3
 
+// Keep in sync with PRTShadowFaceSource in PRTRelightLightingSnapshot.cs.
+#define PRT_SHADOW_FACE_MAIN_LIGHT 1
+#define PRT_SHADOW_FACE_ADDITIONAL_LIGHT 2
+#define PRT_SHADOW_FACE_AREA_LIGHT_CONE 3
+#define PRT_SHADOW_FACE_AREA_LIGHT_FACE 4
+
 struct PRTWorldLight
 {
     float4 positionType;
@@ -76,27 +82,28 @@ bool PRTWorldSampleFace(PRTWorldShadowFace face, float3 positionWS, float3 norma
     float4 projected = mul(face.worldToShadow, float4(positionWS, 1));
     if (!all(isfinite(projected)) || projected.w <= 0) return false;
     float3 coord = projected.xyz / projected.w;
-    if (coord.z <= 0 || coord.z >= 1 || any(coord.xy < face.atlasRect.xy) || any(coord.xy > face.atlasRect.zw))
-        return face.source == 3; // only use the fallback if its not an area light.
-    if (face.source == 1)
-        visibility = _PRTWorldMainShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
-    else if (face.source == 2)
-        visibility = _PRTWorldAdditionalShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
-    else if (face.source == 3)
+    bool outsideRect = any(coord.xy < face.atlasRect.xy) || any(coord.xy > face.atlasRect.zw);
+    if (face.source == PRT_SHADOW_FACE_AREA_LIGHT_FACE)
     {
-        float fade = AreaLightShadowFadeAtlas(coord.xy, 
-            face.atlasRect.xy, 
-            abs(face.atlasRect.xy - face.atlasRect.zw)
-        );
-        
-        // SampleShadow_EVSM_1tap(posTC, sd.shadowFilterParams0.y, sd.shadowFilterParams0.z, sd.shadowFilterParams0.xx, false, tex, s_linear_clamp_sampler)
-        
-        float shadow = SampleShadow_EVSM_1tap(
-            coord.xyz,
-            face.evsmParams.y, face.evsmParams.z, face.evsmParams.xx, 
-            false, _PRTWorldAreaLightShadows, sampler_LinearClamp
-            );
-        visibility = fade * shadow;
+        // Another of the light's faces shows this point. Depth isn't tested: in front of the near plane nothing can
+        // cast a shadow, and the moments return lit there.
+        if (outsideRect) return false;
+    }
+    else if (outsideRect || coord.z <= 0 || coord.z >= 1)
+    {
+        return face.source == PRT_SHADOW_FACE_AREA_LIGHT_CONE; // Outside its cone an area light is dark, not unknown.
+    }
+
+    if (face.source == PRT_SHADOW_FACE_MAIN_LIGHT)
+        visibility = _PRTWorldMainShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+    else if (face.source == PRT_SHADOW_FACE_ADDITIONAL_LIGHT)
+        visibility = _PRTWorldAdditionalShadows.SampleCmpLevelZero(sampler_LinearClampCompare, coord.xy, coord.z);
+    else if (face.source == PRT_SHADOW_FACE_AREA_LIGHT_CONE || face.source == PRT_SHADOW_FACE_AREA_LIGHT_FACE)
+    {
+        visibility = SampleShadow_EVSM_1tap(coord, face.evsmParams.y, face.evsmParams.z, face.evsmParams.xx,
+            false, _PRTWorldAreaLightShadows, sampler_LinearClamp);
+        if (face.source == PRT_SHADOW_FACE_AREA_LIGHT_CONE)
+            visibility *= AreaLightShadowFadeAtlas(coord.xy, face.atlasRect.xy, face.atlasRect.zw - face.atlasRect.xy);
     }
     else
         visibility = FLT_INF;

@@ -4,10 +4,18 @@
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/WetSurfaceResponse.hlsl"
 float _WetSurfacePackedEnabled;
 
-#include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
 // Smoothness sampling always needs UV; depth-normals only conditionally adds UV to Varyings.
 #define REQUIRES_UV_INTERPOLATOR
 #include "Packages/com.unity.render-pipelines.universal/Shaders/LitDepthNormalsPass.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitWorldSpaceTiling.hlsl"
+
+Varyings HybridLitForwardGBufferVertex(Attributes input)
+{
+    UNITY_SETUP_INSTANCE_ID(input);
+    ApplyWorldSpaceTiling(input.positionOS.xyz, input.normal, input.texcoord, input.tangentOS);
+    return DepthNormalsVertex(input);
+}
 
 // MRT: SV_Target0 = forward smoothness buffer, SV_Target1 = _CameraNormalsTexture (same packing as DepthNormals pass)
 
@@ -22,12 +30,13 @@ void InitializeLitForwardGBufferData(float2 uv, out half alpha, out half3 normal
     alpha = Alpha(albedoAlpha, _BaseColor, _Cutoff);
     smoothness = SampleMetallicSpecGloss(uv, albedoAlpha).a;
 
-#if defined(_NORMALMAP) || defined(_DETAIL)
+#if defined(_NORMALMAP) || FEATURES_DETAILMAP
     normalTS = SampleNormal(uv, TEXTURE2D_ARGS(_BumpMap, sampler_BumpMap), _BumpScale);
-    #if defined(_DETAIL)
+    #if FEATURES_DETAILMAP
     half detailMask = SAMPLE_TEXTURE2D(_DetailMask, sampler_DetailMask, uv).a;
     float2 detailUv = uv * _DetailAlbedoMap_ST.xy + _DetailAlbedoMap_ST.zw;
     normalTS = ApplyDetailNormal(detailUv, normalTS, detailMask);
+    smoothness = ApplyDetailSmoothness(detailUv, smoothness, detailMask);
     #endif
 #else
     normalTS = half3(0.0, 0.0, 1.0);
@@ -79,7 +88,7 @@ void LitForwardGBufferMRTFragment(
         outSmoothness = half4(smoothness, smoothness, smoothness, smoothness);
     }
 
-#if defined(_NORMALMAP) || defined(_DETAIL)
+#if defined(_NORMALMAP) || FEATURES_DETAILMAP
     half sgn = input.tangentWS.w;
     half3 bitangent = sgn * cross(input.normalWS.xyz, input.tangentWS.xyz);
     float3 normalWS = TransformTangentToWorld(normalTS, half3x3(input.tangentWS.xyz, bitangent.xyz, input.normalWS.xyz));

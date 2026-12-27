@@ -17,7 +17,7 @@ namespace Illusion.Rendering.AreaLights
         public Vector4 cullingSphere;
         public Vector2 viewportSize;
         public float forwardOffset;
-        public int splitIndex;
+        public int splitIndex; // Also the face, see AreaLightShadowFaces
     }
 
     internal struct HDShadowResolutionRequest
@@ -56,6 +56,11 @@ namespace Illusion.Rendering.AreaLights
         public byte blockerSampleCount;
         public byte filterSampleCount;
 
+        // Shadow maps of this light: 1, or AreaLightShadowFaces.Count. Those of one light are consecutive requests.
+        public int faceCount;
+        // Pixels on each side that are only there for filtering. 0 for a light with a single map.
+        public float faceBorder;
+
         public bool zClip;
         public bool isValid;
 
@@ -81,6 +86,8 @@ namespace Illusion.Rendering.AreaLights
             evsmParams = default;
             cachedShadowData = default;
             splitData = default;
+            faceCount = 1;
+            faceBorder = default;
             isValid = true;
         }
     }

@@ -40,7 +40,8 @@ namespace Illusion.Rendering.AreaLights
     internal sealed class AreaLightManager : IDisposable
     {
         public const int k_MaxAreaLights = 16;
-        public const int k_MaxShadowRequests = 32;
+        // Enough for every light to use five shadow maps.
+        public const int k_MaxShadowRequests = k_MaxAreaLights * AreaLightShadowFaces.Count;
 
         readonly AreaLightData[] m_LightDatas = new AreaLightData[k_MaxAreaLights];
         readonly HDShadowRequest[] m_ShadowRequests = new HDShadowRequest[k_MaxShadowRequests];
@@ -179,16 +180,15 @@ namespace Illusion.Rendering.AreaLights
                     hasCookies = true;
                 }
 
-                if (supportsShadows && light.shadows != LightShadows.None && shadowRequestCount < maxShadowRequests)
+                if (supportsShadows && light.shadows != LightShadows.None)
                 {
-                    int resolution = Mathf.Min(lightRenderData.shadowResolution, maxShadowResolution);
-                    int requestIndex = atlas.ReserveResolution(new Vector2(resolution, resolution));
-                    ref HDShadowRequest shadowRequest = ref m_ShadowRequests[requestIndex];
-                    shadowRequest.InitDefault();
-                    shadowRequest.lightIndex = lightIndex;
-                    m_ShadowRequestLightDatas[requestIndex] = lightRenderData;
-                    gpuLightData.shadowIndex = requestIndex;
-                    shadowRequestCount++;
+                    int faceCount = GetShadowFaceCount(light, lightRenderData, maxShadowRequests - shadowRequestCount);
+                    if (faceCount > 0)
+                    {
+                        gpuLightData.shadowIndex = shadowRequestCount;
+                        gpuLightData.shadowFaceCount = faceCount;
+                        ReserveShadowRequests(lightIndex, lightRenderData, faceCount, maxShadowResolution);
+                    }
                 }
 
                 m_LightDatas[lightCount++] = gpuLightData;
@@ -205,7 +205,11 @@ namespace Illusion.Rendering.AreaLights
 
                 shadowRequest.dynamicAtlasViewport = atlas.GetViewport(requestIndex);
                 Vector2 viewportSize = shadowRequest.dynamicAtlasViewport.size;
-                float forwardOffset = IllusionAdditionalLightData.GetAreaLightOffsetForShadows(visibleLight.areaSize, lightRenderData.areaLightShadowCone);
+                bool singleMap = shadowRequest.faceCount == 1;
+                // The five maps already see everything in front of the light from its center.
+                float forwardOffset = singleMap
+                    ? IllusionAdditionalLightData.GetAreaLightOffsetForShadows(visibleLight.areaSize, lightRenderData.areaLightShadowCone)
+                    : 0.0f;
 
                 Matrix4x4 view;
                 Matrix4x4 deviceProjectionYFlip;
@@ -214,14 +218,25 @@ namespace Illusion.Rendering.AreaLights
                 Vector4 deviceProjection;
                 ShadowSplitData splitData;
 
-                HDShadowUtils.ExtractRectangleAreaLightData(visibleLight, forwardOffset, lightRenderData.areaLightShadowCone,
-                    lightRenderData.shadowNearPlane, visibleLight.areaSize, viewportSize, lightRenderData.normalBias, usesReversedZBuffer,
-                    out view, out invViewProjection, out projection,
-                    out deviceProjection, out deviceProjectionYFlip,
-                    out splitData);
+                if (singleMap)
+                {
+                    HDShadowUtils.ExtractRectangleAreaLightData(visibleLight, forwardOffset, lightRenderData.areaLightShadowCone,
+                        lightRenderData.shadowNearPlane, visibleLight.areaSize, viewportSize, lightRenderData.normalBias, usesReversedZBuffer,
+                        out view, out invViewProjection, out projection,
+                        out deviceProjection, out deviceProjectionYFlip,
+                        out splitData);
+                }
+                else
+                {
+                    shadowRequest.faceBorder = AreaLightShadowFaces.GetBorder(viewportSize.x, atlas.HasBlurredEVSM(), lightRenderData.evsmBlurPasses);
+                    HDShadowUtils.ExtractAreaLightFaceData(visibleLight, shadowRequest.cullingSplit.splitIndex,
+                        lightRenderData.shadowNearPlane, viewportSize.x, shadowRequest.faceBorder, usesReversedZBuffer,
+                        out view, out invViewProjection, out projection,
+                        out deviceProjection, out deviceProjectionYFlip,
+                        out splitData);
+                }
 
                 ref HDShadowCullingSplit hdSplit = ref shadowRequest.cullingSplit;
-                hdSplit.splitIndex = 0;
                 hdSplit.view = view;
                 hdSplit.deviceProjectionMatrix = default;
                 hdSplit.deviceProjectionYFlip = deviceProjectionYFlip;
@@ -245,6 +260,34 @@ namespace Illusion.Rendering.AreaLights
             shaderVariables._CachedAreaShadowAtlasSize = shaderVariables._AreaShadowAtlasSize;
             shaderVariables._CookieAtlasSize = cookieManager != null ? cookieManager.GetCookieAtlasSize() : Vector4.zero;
             shaderVariables._CookieAtlasData = cookieManager != null ? cookieManager.GetCookieAtlasDatas() : Vector4.zero;
+        }
+
+        // Five maps only when all of them fit: a light missing some would be unshadowed in those directions.
+        private static int GetShadowFaceCount(Light light, IllusionAdditionalLightData lightRenderData, int availableRequests)
+        {
+            if (!lightRenderData.useFiveShadowMaps)
+                return Mathf.Min(1, availableRequests);
+            if (availableRequests >= AreaLightShadowFaces.Count)
+                return AreaLightShadowFaces.Count;
+
+            IllusionLog.WarningOnce("AreaLightShadowMapBudget", $"Area Lights: Not enough shadow maps left for the five of '{light.name}', it uses its shadow cone instead. Raise Max Shadow Requests on the Area Lighting volume.");
+            return Mathf.Min(1, availableRequests);
+        }
+
+        private void ReserveShadowRequests(int lightIndex, IllusionAdditionalLightData lightRenderData, int faceCount, int maxShadowResolution)
+        {
+            int resolution = Mathf.Min(lightRenderData.shadowResolution, maxShadowResolution);
+            for (int face = 0; face < faceCount; face++)
+            {
+                int requestIndex = atlas.ReserveResolution(new Vector2(resolution, resolution));
+                ref HDShadowRequest shadowRequest = ref m_ShadowRequests[requestIndex];
+                shadowRequest.InitDefault();
+                shadowRequest.lightIndex = lightIndex;
+                shadowRequest.faceCount = faceCount;
+                shadowRequest.cullingSplit.splitIndex = face;
+                m_ShadowRequestLightDatas[requestIndex] = lightRenderData;
+                shadowRequestCount++;
+            }
         }
 
         // Runs before UploadBuffers on the same command buffer, the atlas blits need a command buffer outside native render passes.
@@ -311,7 +354,7 @@ namespace Illusion.Rendering.AreaLights
 
             lightData.cookieMode = CookieMode.None;
             lightData.shadowIndex = -1;
-            lightData.screenSpaceShadowIndex = -1;
+            lightData.shadowFaceCount = 0;
 
             var lightsShadowFadeDistance = lightRenderData.shadowFadeDistance;
             var shadowDimmerVal = lightRenderData.shadowDimmer;

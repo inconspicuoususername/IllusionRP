@@ -9,15 +9,21 @@ and this project adheres to [Semantic Versioning](http://semver.org/spec/v2.0.0.
 
 ### Added
 
+- Add **World Space Tiling** to Hybrid Lit and Hybrid Complex Lit, off by default. It places textures by world position instead of by the mesh's UVs, so neighbouring pieces line up. Meant for flat, hard-edged, static objects. Works in all lighting paths, ray traced global illumination included.
+- Add detail **Smoothness** to Hybrid Lit and Hybrid Complex Lit, off by default. The alpha of the detail base map raises or lowers smoothness around 0.5.
+- Add **Five Shadow Maps** to rectangle lights, off by default. It covers everything in front of the light with five shadow maps instead of one inside the shadow cone, so walls the light sees at a shallow angle leak far less light. Works in material lighting and PRT.
 - Bake which PRT probes can be seen from where and use it when blending them, so that indirect light no longer leaks through walls. Existing PRT assets must be rebaked.
 
 ### Changed
 
+- Raise the **Max Shadow Requests** limit of the Area Lighting volume from 32 to 80 and its default from 8 to 40. Volume profiles that already override it keep their value.
+- Change the default shadow **Near Plane** of new rectangle lights from 0.1 to 0.5. Existing lights keep their value.
 - Move PRT global illumination to the `io.davud.gi` package, which plugs in through `IPrecomputedLighting`. IllusionRP keeps the shader lookup and publishes empty data without the package.
 - Rename `io.davud.restir-gi` to `io.davud.gi`, which now has both techniques.
 
 ### Fixed
 
+- Fix Hybrid Lit and Hybrid Complex Lit leaving the detail normal map out of the Forward GBuffer, and out of main lighting when the material has no normal map of its own.
 - Fix PRT surfels bouncing light from the closest probe even when it is behind a wall.
 - Fix PRT light leaking around doorways, where a probe behind a wall can be seen through the opening, and along corners of walls thinner than a visibility voxel.
 - Fix reflection normalization looking up PRT with the reflection direction as if it were the surface normal.

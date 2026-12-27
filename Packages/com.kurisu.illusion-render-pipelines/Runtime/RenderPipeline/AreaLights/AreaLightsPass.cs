@@ -189,7 +189,7 @@ namespace Illusion.Rendering.AreaLights
             renderer.RestoreCameraProperties(renderGraph, resource.activeColorTexture);
         }
 
-        // Resubmit the URP per-light culling infos plus one perspective split per rectangle light shadow request,
+        // Resubmit the URP per-light culling infos plus one perspective split per rectangle light shadow map,
         // then create the shadow renderer lists through the render graph like the URP shadow passes do.
         private void CullShadowCasters(RenderGraph renderGraph, in CullingResults cullResults, UniversalShadowData shadowData)
         {
@@ -249,8 +249,10 @@ namespace Illusion.Rendering.AreaLights
                 int requestIndex = FindShadowRequest(lightIndex);
                 if (requestIndex >= 0)
                 {
-                    _splitBuffer[splitBufferOffset] = _manager.shadowRequests[requestIndex].splitData;
-                    splitCount = 1;
+                    // A light's shadow maps are consecutive requests, in the order of their split index.
+                    splitCount = _manager.shadowRequests[requestIndex].faceCount;
+                    for (int i = 0; i < splitCount; i++)
+                        _splitBuffer[splitBufferOffset + i] = _manager.shadowRequests[requestIndex + i].splitData;
                     projectionType = BatchCullingProjectionType.Perspective;
                 }
 
@@ -268,6 +270,7 @@ namespace Illusion.Rendering.AreaLights
             return shadowCullingInfos;
         }
 
+        // The light's first shadow request, or -1.
         private int FindShadowRequest(int lightIndex)
         {
             for (int i = 0; i < _manager.shadowRequestCount; i++)

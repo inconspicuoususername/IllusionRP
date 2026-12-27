@@ -3,14 +3,35 @@
 
 #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PathTracing/PathTracingLitSurface.hlsl"
+#include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitWorldSpaceTiling.hlsl"
 
 #if defined(_SURFACE_TYPE_TRANSPARENT) && defined(_ALPHAPREMULTIPLY_ON)
 #define HYBRID_LIT_PATH_TRACING_FILM
 #endif
 
-#if !defined(_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A)
+// Standard coverage reads the mesh's UVs, so a world-space tiled material runs its own any-hit shader instead.
+#if !defined(_SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A) && !defined(_WORLD_SPACE_TILING)
 #define PATH_TRACING_STANDARD_COVERAGE PathTracingStandardCoverage(_BaseMap, _BaseMap_ST, 0, _BaseColor, _Cutoff, _ALPHATEST_ON, _SURFACE_TYPE_TRANSPARENT, _ALPHAPREMULTIPLY_ON)
 #endif
+
+// Replaces the hit's UV and tangent with the ones the vertex shaders use when World Space Tiling is on.
+void ApplyWorldSpaceTiling(inout PathTracingHitContext hit)
+{
+#if defined(_WORLD_SPACE_TILING)
+    float3 tangentWS;
+    hit.vertex.texCoord0.xy = GetWorldSpaceTilingUV(hit.positionWS, hit.vertexNormalWS, tangentWS);
+    hit.tangentWS = float4(tangentWS, WORLD_SPACE_TILING_TANGENT_SIGN);
+#endif
+}
+
+// The ray's texture footprint is measured with the mesh's UVs. World-space tiling has one UV unit per meter instead.
+void ApplyWorldSpaceTilingFootprint(PathTracingHitContext hit, IllusionPathPayload payload)
+{
+#if defined(_WORLD_SPACE_TILING)
+    float coneWidth = abs(payload.coneWidth + payload.coneSpread * RayTCurrent());
+    g_PathTracingUVFootprint = coneWidth / max(abs(dot(WorldRayDirection(), hit.faceNormalWS)), 1e-4);
+#endif
+}
 
 float2 HybridLitPathTracingUV(PathTracingHitContext hit)
 {
@@ -43,6 +64,8 @@ PathTracingLitSurface HybridLitPathTracingSurface(PathTracingHitContext hit)
 void PathTracingClosestHit(inout IllusionPathPayload payload : SV_RayPayload, AttributeData attributes : SV_IntersectionAttributes)
 {
     PathTracingHitContext hit = PathTracingGetHitContext(attributes, payload);
+    ApplyWorldSpaceTiling(hit);
+    ApplyWorldSpaceTilingFootprint(hit, payload);
     PathTracingWriteLitSurface(payload, hit, HybridLitPathTracingSurface(hit));
 }
 
@@ -60,6 +83,7 @@ void PathTracingAnyHit(inout IllusionPathPayload payload : SV_RayPayload, Attrib
     }
 #endif
     PathTracingHitContext hit = PathTracingGetCoverageContext(attributes, payload);
+    ApplyWorldSpaceTiling(hit);
     g_PathTracingClipped = false;
     half alpha = Alpha(SampleAlbedoAlpha(HybridLitPathTracingUV(hit), TEXTURE2D_ARGS(_BaseMap, sampler_BaseMap)).a, _BaseColor, _Cutoff);
     if (g_PathTracingClipped)

@@ -173,6 +173,20 @@ namespace Illusion.Rendering.AreaLights
             set => m_ShadowResolution = Mathf.Clamp(value, k_MinShadowResolution, k_MaxShadowResolution);
         }
 
+        [SerializeField]
+        bool m_UseFiveShadowMaps;
+
+        /// <summary>
+        /// Renders five shadow maps that cover everything in front of the light, instead of one map that covers
+        /// <see cref="areaLightShadowCone"/>. The light no longer fades out towards the edge of the cone.
+        /// Falls back to the cone when the Area Lighting volume has too few shadow maps left.
+        /// </summary>
+        public bool useFiveShadowMaps
+        {
+            get => m_UseFiveShadowMaps;
+            set => m_UseFiveShadowMaps = value;
+        }
+
         [SerializeField, Range(k_MinAreaLightShadowCone, k_MaxAreaLightShadowCone)]
         float m_AreaLightShadowCone = 120.0f;
 
@@ -234,7 +248,7 @@ namespace Illusion.Rendering.AreaLights
         }
 
         [SerializeField, Range(HDShadowUtils.k_MinShadowNearPlane, HDShadowUtils.k_MaxShadowNearPlane)]
-        float m_ShadowNearPlane = 0.1f;
+        float m_ShadowNearPlane = 0.5f;
 
         /// <summary>
         /// Controls the near plane distance of the shadows.

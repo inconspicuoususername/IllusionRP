@@ -21,7 +21,7 @@ Light data and cookie storage belong to the feature. Shadow intermediates are fr
 
 ## Shadows
 
-Shadow-casting lights request shadow maps within the Volume's per-camera request budget and per-light resolution limit; all requests share one per-camera atlas. A light whose request does not fit the budget is lit without shadows. Casters draw their normal `ShadowCaster` pass with rendering layer testing.
+Shadow-casting lights request shadow maps within the Volume's per-camera request budget and per-light resolution limit; all requests share one per-camera atlas. A light uses one map inside its shadow cone, or optionally five that share its center and together cover everything in front of it. The five are allocated together or not at all: when they do not fit the budget, the light falls back to its cone. A light without any map is lit without shadows. Casters draw their normal `ShadowCaster` pass with rendering layer testing.
 
 Area shadows need the shadow-culling context of the current render. When it is missing, area shadows are disabled with a diagnostic while area lighting continues. Preview cameras render no area shadows.
 

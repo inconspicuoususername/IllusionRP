@@ -49,6 +49,21 @@ namespace Illusion.Rendering.AreaLights
             ExtractSpotLightMatrix(visibleLight, forwardOffset, visibleLight.spotAngle, shadowNearPlane, guardAngle, aspectRatio, reverseZ,  out view, out projection, out deviceProjection, out deviceProjectionYFlip, out invViewProjection, out lightDir, out splitData);
         }
 
+        /// <summary>
+        /// Matrices of one of the five shadow maps described in <see cref="AreaLightShadowFaces"/>.
+        /// </summary>
+        /// <param name="border">Width of the filtering border in pixels.</param>
+        public static void ExtractAreaLightFaceData(VisibleLight visibleLight, int face, float shadowNearPlane, float resolution, float border, bool reverseZ,
+            out Matrix4x4 view, out Matrix4x4 invViewProjection, out Matrix4x4 projection, out Vector4 deviceProjection, out Matrix4x4 deviceProjectionYFlip, out ShadowSplitData splitData)
+        {
+            Matrix4x4 lightToWorld = visibleLight.localToWorldMatrix;
+            visibleLight.localToWorldMatrix = AreaLightShadowFaces.GetLocalToWorld(lightToWorld.GetColumn(3), lightToWorld.rotation, face);
+            float borderAngle = AreaLightShadowFaces.GetBorderAngle(resolution, border);
+
+            ExtractSpotLightMatrix(visibleLight, 0.0f, AreaLightShadowFaces.FaceAngle, shadowNearPlane, borderAngle, 1.0f, reverseZ,
+                out view, out projection, out deviceProjection, out deviceProjectionYFlip, out invViewProjection, out _, out splitData);
+        }
+
         static void InvertView(ref Matrix4x4 view, out Matrix4x4 invview)
         {
             invview = Matrix4x4.zero;

@@ -24,6 +24,11 @@ namespace Illusion.Rendering.Editor
         private SerializedProperty _displayAreaLightEmissiveMesh;
 
         private SerializedProperty _shadowResolution;
+        // Five maps start at the light itself, so below this the depth precision is too low to tell a wall from the floor
+        // right behind it. A single map starts behind the light, which hides the problem.
+        private const float k_MinFiveMapNearPlane = 0.5f;
+
+        private SerializedProperty _useFiveShadowMaps;
         private SerializedProperty _areaLightShadowCone;
         private SerializedProperty _shadowNearPlane;
         private SerializedProperty _shadowDimmer;
@@ -61,6 +66,7 @@ namespace Illusion.Rendering.Editor
             _displayAreaLightEmissiveMesh = serializedObject.FindProperty("m_DisplayAreaLightEmissiveMesh");
 
             _shadowResolution = serializedObject.FindProperty("m_ShadowResolution");
+            _useFiveShadowMaps = serializedObject.FindProperty("m_UseFiveShadowMaps");
             _areaLightShadowCone = serializedObject.FindProperty("m_AreaLightShadowCone");
             _shadowNearPlane = serializedObject.FindProperty("m_ShadowNearPlane");
             _shadowDimmer = serializedObject.FindProperty("m_ShadowDimmer");
@@ -190,8 +196,12 @@ namespace Illusion.Rendering.Editor
             using (new EditorGUI.DisabledScope(!shadowsEnabled))
             {
                 EditorGUILayout.PropertyField(_shadowResolution, Styles.ShadowResolution);
-                EditorGUILayout.PropertyField(_areaLightShadowCone, Styles.AreaLightShadowCone);
+                EditorGUILayout.PropertyField(_useFiveShadowMaps, Styles.UseFiveShadowMaps);
+                if (!_useFiveShadowMaps.boolValue || _useFiveShadowMaps.hasMultipleDifferentValues)
+                    EditorGUILayout.PropertyField(_areaLightShadowCone, Styles.AreaLightShadowCone);
                 EditorGUILayout.PropertyField(_shadowNearPlane, Styles.ShadowNearPlane);
+                if (_useFiveShadowMaps.boolValue && _shadowNearPlane.floatValue < k_MinFiveMapNearPlane)
+                    EditorGUILayout.HelpBox(Styles.NearPlaneTooSmall, MessageType.Warning);
                 EditorGUILayout.PropertyField(_shadowDimmer, Styles.ShadowDimmer);
                 EditorGUILayout.PropertyField(_shadowFadeDistance, Styles.ShadowFadeDistance);
                 EditorGUILayout.PropertyField(_shadowTint, Styles.ShadowTint);
@@ -288,8 +298,10 @@ namespace Illusion.Rendering.Editor
 
             public static readonly GUIContent EnableShadows = new("Enable Shadows", "Renders an area shadow map for this light (Light.shadows).");
             public static readonly GUIContent ShadowResolution = new("Resolution", "Requested shadow map resolution, clamped by the Area Lighting volume.");
+            public static readonly GUIContent UseFiveShadowMaps = new("Five Shadow Maps", "Covers everything in front of the light with five shadow maps of this resolution, like a point light, instead of one map inside the shadow cone. Light no longer leaks at the foot of walls the light sees at a shallow angle.");
             public static readonly GUIContent AreaLightShadowCone = new("Shadow Cone", "Angular size of the cone used to approximate the area light shadow.");
-            public static readonly GUIContent ShadowNearPlane = new("Near Plane", "Near plane distance of the shadow projection.");
+            public static readonly GUIContent ShadowNearPlane = new("Near Plane", "Objects closer to the light than this cast no shadow. Very small values let light leak through walls.");
+            public static readonly string NearPlaneTooSmall = "Five shadow maps leak light along walls with a near plane below 0.5. For walls more than about 5 m away, 1 is better still.";
             public static readonly GUIContent ShadowDimmer = new("Shadow Dimmer", "Dims the shadow.");
             public static readonly GUIContent ShadowFadeDistance = new("Shadow Fade Distance", "Distance from the camera at which the shadow is faded out.");
             public static readonly GUIContent ShadowTint = new("Shadow Tint", "Tint applied to the shadow.");

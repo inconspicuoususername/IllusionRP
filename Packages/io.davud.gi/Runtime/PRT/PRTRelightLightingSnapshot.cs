@@ -55,6 +55,17 @@ namespace Illusion.Rendering.PRTGI
         internal const float Rectangle = 3;
     }
 
+    // Which shadow texture a face is in. Keep in sync with PRT_SHADOW_FACE_* in WorldLighting.hlsl.
+    internal static class PRTShadowFaceSource
+    {
+        internal const uint MainLight = 1;
+        internal const uint AdditionalLight = 2;
+        /// <summary>An area light's only map. Points outside its cone are in shadow.</summary>
+        internal const uint AreaLightCone = 3;
+        /// <summary>One of an area light's five maps. Points outside it are in one of the other four.</summary>
+        internal const uint AreaLightFace = 4;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     internal struct PRTShadowFaceGpu
     {

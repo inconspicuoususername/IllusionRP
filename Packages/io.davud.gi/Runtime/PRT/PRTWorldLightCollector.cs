@@ -152,7 +152,9 @@ namespace Illusion.Rendering.PRTGI
                 snapshot.Gpu.ColorShadowStrength.w = areaData.shadowDimmer;
                 // snapshot.Gpu.EVSMParams = new Vector4(areaData.evsmExponent * log2e, areaData.evsmLightLeakBias, areaData.evsmVarianceBias, areaData.evsmBlurPasses),
                 snapshot.ShadowNear = areaData.shadowNearPlane;
-                snapshot.SpotAngle = areaData.areaLightShadowCone;
+                // Part of what decides whether cached shadows are still valid. Five maps have no cone, so any value
+                // outside the cone's range tells them apart.
+                snapshot.SpotAngle = areaData.useFiveShadowMaps ? 0 : areaData.areaLightShadowCone;
             }
             return true;
         }

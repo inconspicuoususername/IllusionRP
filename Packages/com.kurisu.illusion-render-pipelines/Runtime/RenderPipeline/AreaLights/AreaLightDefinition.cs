@@ -66,7 +66,7 @@ namespace Illusion.Rendering.AreaLights
         public int nonLightMappedOnly;      // Used with ShadowMask feature (TODO: use a bitfield)
 
         public float minRoughness;            // This is use to give a small "area" to punctual light, as if we have a light with a radius.
-        public int screenSpaceShadowIndex;  // -1 if unused (TODO: 16 bit)
+        public int shadowFaceCount;         // @IllusionRP: shadow maps from shadowIndex on, 1 or AreaLightShadowFaces.Count. Replaces HDRP's screen space shadow index.
         public float diffuseDimmer;
         public float specularDimmer;
 

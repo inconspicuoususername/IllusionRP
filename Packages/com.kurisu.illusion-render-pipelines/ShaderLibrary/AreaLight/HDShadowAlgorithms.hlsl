@@ -117,7 +117,10 @@ bool EvalShadow_PositionTC(HDShadowData sd, float2 texelSize, float3 positionWS,
 //  Area light shadows
 //
 
-float EvalShadow_AreaDepth(HDShadowData sd, Texture2D tex, float2 positionSS, float3 positionWS, float3 normalWS, float3 L, float L_dist, bool perspective)
+// singleMap: the light has one map that ends at its shadow cone, so the light fades out towards the edge and is dark
+// beyond it. Five maps have no such edge: the caller already picked the one that shows positionWS.
+
+float EvalShadow_AreaDepth(HDShadowData sd, Texture2D tex, float2 positionSS, float3 positionWS, float3 normalWS, float3 L, float L_dist, bool perspective, bool singleMap)
 {
 #ifdef AREA_LIGHT_SHADOW_IS_EVSM
     // Needed as blurring might cause some leaks. It might be overclipping, but empirically is a good value.
@@ -130,9 +133,13 @@ float EvalShadow_AreaDepth(HDShadowData sd, Texture2D tex, float2 positionSS, fl
 
     float2 texelSize = sd.isInCachedAtlas ? _CachedAreaShadowAtlasSize.zw : _AreaShadowAtlasSize.zw;
     float3 posTC;
-    if (EvalShadow_PositionTC(sd, texelSize, positionWS, normalBias, perspective, posTC, blurPassesScale))
+    bool insideMap = EvalShadow_PositionTC(sd, texelSize, positionWS, normalBias, perspective, posTC, blurPassesScale);
+    if (insideMap || !singleMap)
     {
         float shadow = AREA_FILTER_ALGORITHM(sd, positionSS, posTC, tex, s_linear_clamp_compare_sampler, FIXED_UNIFORM_BIAS);
+        if (!singleMap)
+            return shadow;
+
         float fade = AreaLightShadowFadeAtlas(posTC.xy, sd.atlasOffset.xy, sd.shadowMapSize.xy * texelSize /* [1024,1024] * (1/1024)*/);
         // float2 offset = (posTC.xy - sd.atlasOffset) / (sd.shadowMapSize.xy * texelSize );
         // return AreaLightShadowFade(offset) * shadow;

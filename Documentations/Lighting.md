@@ -420,7 +420,19 @@ Rectangle lights. Color, intensity, size, range and shadow casting stay on the U
 | **Shadow Atlas Resolution** | Resolution of the atlas that holds every area-light shadow this frame. |
 | **Max Shadow Resolution** | Maximum resolution of one area-light shadow. |
 | **Shadow Atlas Depth Bits** | Depth format of the atlas. |
-| **Max Shadow Requests** | Maximum shadowed area lights per camera (1-32). |
+| **Max Shadow Requests** | Maximum area-light shadow maps per camera (1-80). A light uses one, or five with **Five Shadow Maps**. |
+
+When the shadow maps of a frame don't fit the atlas, all of them are scaled down until they do.
+
+## Five Shadow Maps
+
+By default, a rectangle light has one shadow map that looks straight along the light and covers its **Shadow Cone**. It sees walls beside the light almost edge-on, so blurring it lets light through along the foot of those walls, and light fades to black towards the edge of the cone.
+
+**Five Shadow Maps** on **Illusion Additional Light Data** renders one map forward and four to the sides instead, which together cover everything in front of the light. Every wall is then seen from the front.
+
+- Each map covers 90 degrees, so 512 is about as sharp as one map of 1024 with a 130 degree cone. Shadows get harder at the same resolution: lower the resolution or raise **Blur Passes** for softer ones.
+- Keep **Near Plane** at 0.5 or more. For walls more than about 5 m from the light, 1 leaks less. Objects closer than that to the light cast no shadow.
+- The light uses five of **Max Shadow Requests**. When fewer are left, it uses its shadow cone and logs a warning.
 
 `r.debug.arealightshadowatlas` overlays the atlas in the Editor.
 

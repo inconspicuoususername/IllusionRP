@@ -3,6 +3,7 @@ using UnityEditor;
 using UnityEditor.Rendering;
 using UnityEditor.Rendering.Universal.ShaderGUI;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace Illusion.Rendering.Editor
@@ -20,6 +21,10 @@ namespace Illusion.Rendering.Editor
 
             public readonly MaterialProperty ScreenSpaceAmbientOcclusionProp;
 
+            public readonly MaterialProperty WorldSpaceTilingProp;
+
+            public readonly MaterialProperty DetailSmoothnessScaleProp;
+
             public LitHybridProperties(MaterialProperty[] properties)
             {
                 OrderIndependentProp = FindProperty("_OrderIndependent", properties, false);
@@ -27,6 +32,10 @@ namespace Illusion.Rendering.Editor
                 ScreenSpaceReflectionsProp = FindProperty("_ScreenSpaceReflections", properties, false);
 
                 ScreenSpaceAmbientOcclusionProp = FindProperty("_ScreenSpaceAmbientOcclusion", properties, false);
+
+                WorldSpaceTilingProp = FindProperty("_WorldSpaceTiling", properties, false);
+
+                DetailSmoothnessScaleProp = FindProperty("_DetailSmoothnessScale", properties, false);
             }
         }
 
@@ -43,6 +52,17 @@ namespace Illusion.Rendering.Editor
             public static readonly GUIContent ScreenSpaceAmbientOcclusionText =
                 EditorGUIUtility.TrTextContent("Screen Space Ambient Occlusion",
                     "When enabled, the Material will receive screen space ambient occlusion.");
+
+            public static readonly GUIContent WorldSpaceTilingText =
+                EditorGUIUtility.TrTextContent("World Space Tiling",
+                    "When enabled, textures are placed by world position instead of by the mesh's UVs, so neighbouring pieces line up. A Tiling of 1 repeats the textures every meter. Meant for flat, hard-edged objects that don't move.");
+
+            public static readonly GUIContent DetailSmoothnessText =
+                EditorGUIUtility.TrTextContent("Smoothness",
+                    "How strongly the alpha of the detail Base Map changes smoothness. Alpha above 0.5 makes the surface smoother and alpha below 0.5 makes it rougher. Negative values do the opposite.");
+
+            public static readonly GUIContent DetailSmoothnessNoAlphaText =
+                EditorGUIUtility.TrTextContent("Smoothness reads the alpha of the detail Base Map, and this texture has none. For a grayscale texture, set Alpha Source to From Gray Scale in its import settings.");
         }
 
         private static readonly string[] WorkflowModeNames = Enum.GetNames(typeof(LitGUI.WorkflowMode));
@@ -55,7 +75,21 @@ namespace Illusion.Rendering.Editor
 
         public override void FillAdditionalFoldouts(MaterialHeaderScopeList materialScopesList)
         {
-            materialScopesList.RegisterHeaderScope(LitDetailGUI.Styles.detailInputs, Expandable.Details, _ => LitDetailGUI.DoDetailArea(_litDetailProperties, materialEditor));
+            materialScopesList.RegisterHeaderScope(LitDetailGUI.Styles.detailInputs, Expandable.Details, _ => DrawDetailInputs());
+        }
+
+        private void DrawDetailInputs()
+        {
+            LitDetailGUI.DoDetailArea(_litDetailProperties, materialEditor);
+
+            MaterialProperty smoothnessScale = _litHybridProperties.DetailSmoothnessScaleProp;
+            Texture detailMap = _litDetailProperties.detailAlbedoMap?.textureValue;
+            if (smoothnessScale == null || detailMap == null)
+                return;
+
+            materialEditor.ShaderProperty(smoothnessScale, Styles.DetailSmoothnessText);
+            if (smoothnessScale.floatValue != 0.0f && !GraphicsFormatUtility.HasAlphaChannel(detailMap.graphicsFormat))
+                EditorGUILayout.HelpBox(Styles.DetailSmoothnessNoAlphaText.text, MessageType.Warning, true);
         }
 
         // collect properties from the material properties
@@ -78,7 +112,13 @@ namespace Illusion.Rendering.Editor
             LitGUI.SetMaterialKeywords(material);
 
             HybridLitMaterialState.SynchronizePasses(material);
-            
+
+            if (material.HasProperty(IllusionShaderProperties.WorldSpaceTiling))
+            {
+                CoreUtils.SetKeyword(material, IllusionShaderKeywords._WORLD_SPACE_TILING,
+                    material.GetFloat(IllusionShaderProperties.WorldSpaceTiling) > 0.5f);
+            }
+
             int stencilRefDepth = 0;
             int stencilWriteMaskDepth = (int)IllusionStencilUsage.ForwardGBufferWriteMask;
 
@@ -125,6 +165,7 @@ namespace Illusion.Rendering.Editor
             base.DrawSurfaceInputs(material);
             LitGUI.Inputs(_litProperties, materialEditor, material);
             DrawEmissionProperties(material, true);
+            DrawFloatToggleProperty(Styles.WorldSpaceTilingText, _litHybridProperties.WorldSpaceTilingProp);
             DrawTileOffset(materialEditor, baseMapProp);
         }
 

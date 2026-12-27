@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Illusion.Rendering.AreaLights;
 using Illusion.Rendering.Shadows;
 using UnityEngine;
@@ -43,7 +42,7 @@ namespace Illusion.Rendering.PRTGI
                     var sphere = slices[i].splitData.cullingSphere;
                     sphere.w *= sphere.w;
                     if (sphere.w <= 0) continue;
-                    var face = Face(slices[i], desc.width, desc.height, sphere, 1, (uint)i);
+                    var face = Face(slices[i], desc.width, desc.height, sphere, PRTShadowFaceSource.MainLight, (uint)i);
                     if (fragmentBias)
                     {
                         var visible = lightData.visibleLights[visibleIndex];
@@ -55,89 +54,7 @@ namespace Illusion.Rendering.PRTGI
             }
             else if (areaShadowData.ShadowAtlas.IsValid() && lightData.visibleLights[visibleIndex].light.type == LightType.Rectangle)
             {
-                var atlas = areaShadowData.Atlas;
-                HDShadowRequest? request = null;
-
-                for (int i = 0; i < areaShadowData.ShadowRequestCount; i++)
-                {
-                    var req = areaShadowData.ShadowRequests[i];
-                    if (req.lightIndex == visibleIndex)
-                    {
-                        request = req;
-                        break;
-                    }
-                }
-                
-                if (request == null)
-                {
-                    // Debug.LogWarning($"Area light shadow request not found for index ${visibleIndex}");
-                    return;
-                }
-
-                if (!atlas.HasBlurredEVSM())
-                {
-                    Debug.LogWarning("Atlas does not have blurredEVSM (high quality). PRT will not render indirect shadows.");
-                    return;
-                }
-
-                var shadowRequest = request.Value;
-                var atlasTileViewport = shadowRequest.dynamicAtlasViewport;
-
-                var tileOffsetX =
-                    atlasTileViewport.x;
-                var tileOffsetY =
-                    atlasTileViewport.y;
-
-                var tileW = atlasTileViewport.width;
-                var tileH = atlasTileViewport.height;
-
-                var tileRectInset = (1 + Math.Min(4, shadowRequest.evsmParams.w) * 4.0f);
-
-                var atlasWidth = areaShadowData.Atlas.width;
-                var atlasHeight = areaShadowData.Atlas.height;
-                
-                // create shadow transform
-                var tileScaleFactorX = atlasTileViewport.width / atlasWidth;
-                var tileScaleFactorY = atlasTileViewport.height / atlasHeight;
-
-                var tileOffsetFactorX = atlasTileViewport.x / atlasWidth;
-                var tileOffsetFactorY =  atlasTileViewport.y / atlasHeight;
-
-                var remapCoef = 0.5f; //coef that remaps -1..1 to 0..1
-
-                var ndcTile = Matrix4x4.TRS(
-                    new Vector3(remapCoef, remapCoef, 0),
-                    Quaternion.identity,
-                    new Vector3(remapCoef, remapCoef, 1)
-                );
-                
-                // transform rotate scale mat4
-                var tileAtlas = Matrix4x4.TRS(
-                    new Vector3(tileOffsetFactorX, tileOffsetFactorY, 0),
-                    Quaternion.identity,
-                    new Vector3(tileScaleFactorX, tileScaleFactorY, 1)
-                );
-                
-                var split = shadowRequest.cullingSplit;
-                var gpuProjection = HDShadowUtils.GetGPUProjectionMatrix(
-                    split.projection, invertY: false, reverseZ: SystemInfo.usesReversedZBuffer);
-                var view = split.view;
-                
-                var shadowFace = new PRTShadowFaceGpu
-                {
-                    WorldToShadow = tileAtlas * ndcTile * gpuProjection * view,
-                    AtlasRect = new Vector4(
-                        (tileOffsetX + tileRectInset) / atlasWidth, 
-                        (tileOffsetY + tileRectInset) / atlasHeight,
-                        (tileOffsetX + tileW - tileRectInset  * 0.5f) / atlasWidth, 
-                        (tileOffsetY + tileH - tileRectInset  * 0.5f) / atlasHeight
-                    ),
-                    EVSMParams = shadowRequest.evsmParams,
-                    Sphere =  new Vector4(0, 0, 0, -1), 
-                    Source = 3, 
-                    Face = 0
-                };
-                output.Add(shadowFace);
+                AppendAreaLight(areaShadowData, visibleIndex, output);
             }
             else if (resources.additionalShadowsTexture.IsValid())
             {
@@ -157,7 +74,7 @@ namespace Illusion.Rendering.PRTGI
                 var desc = graph.GetTextureDesc(resources.additionalShadowsTexture);
                 for (int i = 0; i < count; i++)
                 {
-                    var face = Face(slices[first + i], desc.width, desc.height, new Vector4(0, 0, 0, -1), 2, (uint)i);
+                    var face = Face(slices[first + i], desc.width, desc.height, new Vector4(0, 0, 0, -1), PRTShadowFaceSource.AdditionalLight, (uint)i);
                     face.WorldToShadow = matrices[first + i];
                     if (fragmentBias)
                     {
@@ -168,6 +85,55 @@ namespace Illusion.Rendering.PRTGI
                     output.Add(face);
                 }
             }
+        }
+
+        // One face for a light with a single map, five for one that covers everything in front of it.
+        private static void AppendAreaLight(AreaLightFrameData areaShadowData, int visibleIndex, List<PRTShadowFaceGpu> output)
+        {
+            for (int i = 0; i < areaShadowData.ShadowRequestCount; i++)
+            {
+                ref readonly var request = ref areaShadowData.ShadowRequests[i];
+                if (request.lightIndex != visibleIndex) continue;
+
+                if (!areaShadowData.Atlas.HasBlurredEVSM())
+                {
+                    Debug.LogWarning("Atlas does not have blurredEVSM (high quality). PRT will not render indirect shadows.");
+                    return;
+                }
+
+                output.Add(AreaLightFace(request, areaShadowData.Atlas));
+            }
+        }
+
+        private static PRTShadowFaceGpu AreaLightFace(in HDShadowRequest request, AreaLightShadowAtlas atlas)
+        {
+            Rect tile = request.dynamicAtlasViewport;
+            float width = atlas.width, height = atlas.height;
+
+            // Maps the projection's -1..1 to 0..1, and that to this map's place in the atlas.
+            const float remap = 0.5f;
+            var ndcToTile = Matrix4x4.TRS(new Vector3(remap, remap, 0), Quaternion.identity, new Vector3(remap, remap, 1));
+            var tileToAtlas = Matrix4x4.TRS(new Vector3(tile.x / width, tile.y / height, 0), Quaternion.identity,
+                new Vector3(tile.width / width, tile.height / height, 1));
+            var gpuProjection = HDShadowUtils.GetGPUProjectionMatrix(
+                request.cullingSplit.projection, invertY: false, reverseZ: SystemInfo.usesReversedZBuffer);
+
+            // Pixels at the edge that the blur spoils. Slightly less than the whole border for five maps, so that
+            // neighbouring faces overlap by a pixel and no surfel falls between them.
+            bool singleMap = request.faceCount == 1;
+            float insetMin = singleMap ? 1 + Math.Min(4, request.evsmParams.w) * 4.0f : request.faceBorder - 1;
+            float insetMax = singleMap ? insetMin * 0.5f : insetMin;
+
+            return new PRTShadowFaceGpu
+            {
+                WorldToShadow = tileToAtlas * ndcToTile * gpuProjection * request.cullingSplit.view,
+                AtlasRect = new Vector4((tile.xMin + insetMin) / width, (tile.yMin + insetMin) / height,
+                    (tile.xMax - insetMax) / width, (tile.yMax - insetMax) / height),
+                EVSMParams = request.evsmParams,
+                Sphere = new Vector4(0, 0, 0, -1),
+                Source = singleMap ? PRTShadowFaceSource.AreaLightCone : PRTShadowFaceSource.AreaLightFace,
+                Face = (uint)request.cullingSplit.splitIndex
+            };
         }
 
         private static PRTShadowFaceGpu Face(ShadowSliceData slice, int width, int height,

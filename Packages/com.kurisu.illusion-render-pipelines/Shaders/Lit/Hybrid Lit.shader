@@ -8,6 +8,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
         [MainTexture] _BaseMap("Albedo", 2D) = "white" {}
         [MainColor] _BaseColor("Color", Color) = (1,1,1,1)
+        [ToggleUI] _WorldSpaceTiling("World Space Tiling", Float) = 0.0
 
         _Cutoff("Alpha Cutoff", Range(0.0, 1.0)) = 0.5
 
@@ -43,6 +44,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
         _DetailAlbedoMap("Detail Albedo x2", 2D) = "linearGrey" {}
         _DetailNormalMapScale("Scale", Range(0.0, 2.0)) = 1.0
         [Normal] _DetailNormalMap("Normal Map", 2D) = "bump" {}
+        _DetailSmoothnessScale("Smoothness", Range(-2.0, 2.0)) = 0.0
 
         // SRP batching compatibility for Clear Coat (Not used in Lit)
         [HideInInspector] _ClearCoatMask("_ClearCoatMask", Float) = 0.0
@@ -120,6 +122,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local _PARALLAXMAP
             #pragma shader_feature_local _RECEIVE_SHADOWS_OFF
@@ -181,7 +184,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
             #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitForwardPass.hlsl"
             ENDHLSL
         }
@@ -211,6 +214,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local _PARALLAXMAP
             #pragma shader_feature_local _RECEIVE_SHADOWS_OFF
@@ -272,7 +276,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
             #pragma instancing_options renderinglayer
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DOTS.hlsl"
 
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
             #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitForwardPass.hlsl"
             ENDHLSL
         }
@@ -297,11 +301,12 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Shader Stages
-            #pragma vertex ShadowPassVertex
+            #pragma vertex HybridLitShadowCasterVertex
             #pragma fragment ShadowPassFragment
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local_fragment _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
 
@@ -323,9 +328,8 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Includes
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/Shadow/Shadows.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/ShadowCasterPass.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitShadowCasterPass.hlsl"
             ENDHLSL
         }
 
@@ -354,11 +358,12 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Shader Stages
-            #pragma vertex LitGBufferPassVertex
+            #pragma vertex HybridLitGBufferVertex
             #pragma fragment LitGBufferPassFragment
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _NORMALMAP
             #pragma shader_feature_local_fragment _ALPHATEST_ON
             //#pragma shader_feature_local_fragment _ALPHAPREMULTIPLY_ON
@@ -412,8 +417,8 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Includes
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitGBufferPass.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitGBufferPass.hlsl"
             ENDHLSL
         }
 
@@ -440,6 +445,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             HLSLPROGRAM
             #pragma target 4.5
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local_fragment _SPECULAR_SETUP
 
             // -------------------------------------
@@ -463,7 +469,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitForwardGBufferPass.hlsl"
 
-            #pragma vertex DepthNormalsVertex
+            #pragma vertex HybridLitForwardGBufferVertex
             #pragma fragment LitForwardGBufferMRTFragment
             ENDHLSL
         }
@@ -487,11 +493,12 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Shader Stages
-            #pragma vertex DepthOnlyVertex
+            #pragma vertex HybridLitDepthOnlyVertex
             #pragma fragment DepthOnlyFragment
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local_fragment _SMOOTHNESS_TEXTURE_ALBEDO_CHANNEL_A
 
@@ -506,8 +513,8 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Includes
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/DepthOnlyPass.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitDepthOnlyPass.hlsl"
             ENDHLSL
         }
 
@@ -529,11 +536,12 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Shader Stages
-            #pragma vertex UniversalVertexMeta
+            #pragma vertex HybridLitMetaVertex
             #pragma fragment UniversalFragmentMetaLit
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local_fragment _SPECULAR_SETUP
             #pragma shader_feature_local_fragment _EMISSION
             #pragma shader_feature_local_fragment _METALLICSPECGLOSSMAP
@@ -545,8 +553,8 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Includes
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitMetaPass.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitMetaPass.hlsl"
 
             ENDHLSL
         }
@@ -582,7 +590,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Includes
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/Shaders/Utils/Universal2D.hlsl"
             ENDHLSL
         }
@@ -600,6 +608,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
 
             // -------------------------------------
             // Material Keywords
+            #pragma shader_feature_local_raytracing _WORLD_SPACE_TILING
             #pragma shader_feature_local_raytracing _SURFACE_TYPE_TRANSPARENT
             #pragma shader_feature_local_raytracing _ALPHAPREMULTIPLY_ON
             #pragma shader_feature_local_raytracing _ALPHATEST_ON
@@ -613,7 +622,7 @@ Shader "Universal Render Pipeline/Hybrid Lit"
             #define _DETAIL_SCALED 1
 
             #include "Packages/com.kurisu.illusion-render-pipelines/ShaderLibrary/PathTracing/PathTracingHit.hlsl"
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
             #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitPathTracingPass.hlsl"
             ENDHLSL
         }
@@ -625,12 +634,13 @@ Shader "Universal Render Pipeline/Hybrid Lit"
             ColorMask RG
 
             HLSLPROGRAM
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
 
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include_with_pragmas "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitMotionVectorsPass.hlsl"
             ENDHLSL
         }
 
@@ -650,13 +660,14 @@ Shader "Universal Render Pipeline/Hybrid Lit"
             }
 
             HLSLPROGRAM
+            #pragma shader_feature_local_vertex _WORLD_SPACE_TILING
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma multi_compile _ LOD_FADE_CROSSFADE
             #pragma shader_feature_local_vertex _ADD_PRECOMPUTED_VELOCITY
             #define APPLICATION_SPACE_WARP_MOTION 1
 
-            #include "Packages/com.unity.render-pipelines.universal/Shaders/LitInput.hlsl"
-            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/ObjectMotionVectors.hlsl"
+            #include "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitInput.hlsl"
+            #include_with_pragmas "Packages/com.kurisu.illusion-render-pipelines/Shaders/Lit/HybridLitMotionVectorsPass.hlsl"
             ENDHLSL
         }
     }

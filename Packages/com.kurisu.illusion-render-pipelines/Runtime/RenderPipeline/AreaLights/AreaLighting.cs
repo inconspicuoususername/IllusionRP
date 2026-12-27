@@ -57,9 +57,10 @@ namespace Illusion.Rendering.AreaLights
         public DepthBitsParameter shadowAtlasDepthBits = new(DepthBits.Depth32);
 
         /// <summary>
-        /// Maximum number of area light shadows rendered per camera.
+        /// Maximum number of area light shadow maps rendered per camera. A light uses one, or five with
+        /// <see cref="IllusionAdditionalLightData.useFiveShadowMaps"/>.
         /// </summary>
-        [Tooltip("Maximum number of area light shadows rendered per camera.")]
-        public ClampedIntParameter maxShadowRequests = new(8, 1, 32);
+        [Tooltip("Maximum number of area light shadow maps rendered per camera. A light uses one, or five with Five Shadow Maps.")]
+        public ClampedIntParameter maxShadowRequests = new(40, 1, AreaLightManager.k_MaxShadowRequests);
     }
 }

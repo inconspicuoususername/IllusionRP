@@ -35,7 +35,7 @@ struct AreaLightData
     float3 shadowTint;
     int nonLightMappedOnly;
     float minRoughness;
-    int screenSpaceShadowIndex;
+    int shadowFaceCount; // @IllusionRP: shadow maps from shadowIndex on, 1 or AREA_LIGHT_SHADOW_FACE_COUNT.
     float diffuseDimmer;
     float specularDimmer;
     float4 shadowMaskSelector;

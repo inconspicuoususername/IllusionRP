@@ -49,6 +49,8 @@ namespace Illusion.Rendering
     {
         public const string _CONTACT_SHADOWS = "_CONTACT_SHADOWS";
 
+        public const string _WORLD_SPACE_TILING = "_WORLD_SPACE_TILING";
+
         public const string _TRANSPARENT_PER_OBJECT_SHADOWS = "_TRANSPARENT_PER_OBJECT_SHADOWS";
 
         public const string _SHADOW_BIAS_FRAGMENT = "_SHADOW_BIAS_FRAGMENT";
@@ -163,6 +165,8 @@ namespace Illusion.Rendering
         public static readonly int ScreenSpaceOcclusionTexture = Shader.PropertyToID("_ScreenSpaceOcclusionTexture");
 
         public static readonly int ScreenSpaceAmbientOcclusion = Shader.PropertyToID("_ScreenSpaceAmbientOcclusion");
+
+        public static readonly int WorldSpaceTiling = Shader.PropertyToID("_WorldSpaceTiling");
 
         public static readonly int StencilRefDepth = Shader.PropertyToID("_StencilRefDepth");
 

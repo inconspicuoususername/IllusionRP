@@ -25,6 +25,20 @@ Glass and Thin Glass are Lit graphs for transmissive surfaces such as drinking g
 
 Template options select auxiliary passes such as shadows, motion and baking. Features that require Forward-only lighting keep that choice consistent across authored options and generated output.
 
+### World-space tiling
+
+Hybrid Lit and Hybrid Complex Lit may take their texture coordinates from world position instead of from the mesh, one unit per meter before the material's scale and offset. Each vertex is projected along the world axis closest to its normal, and the tangent frame follows the projection, so normal and height maps stay correct. Coordinates are never mirrored.
+
+- Every pass that samples the material applies the same projection, path tracing included. Universal2D keeps mesh coordinates.
+- The projection is chosen per vertex. A triangle whose vertices choose different axes is stretched, so smooth-shaded curved surfaces are not supported.
+- Textures stay in place when an object moves.
+- These materials don't declare standard coverage, which reads mesh coordinates. They run their own any-hit coverage and have no opacity micromaps.
+- Textured emission is still sampled as a light source with mesh coordinates.
+
+### Detail smoothness
+
+The alpha of the detail base map shifts smoothness toward 1 above 0.5 and toward 0 below it, scaled by the material and limited by the detail mask. The Forward GBuffer and path tracing apply it as well, so screen-space and ray traced reflections see the same surface as main lighting.
+
 ### Custom Lit lighting
 
 Lit graphs may opt into custom punctual BRDF evaluation and lighting composition at compile time. The material supplies its custom inputs and evaluation functions. The shared loop retains ownership of light selection, attenuation, shadows, light layers and exposure. Custom inputs default to zero and are opaque to the shared loop. Graphs without this option retain the standard Lit response.
