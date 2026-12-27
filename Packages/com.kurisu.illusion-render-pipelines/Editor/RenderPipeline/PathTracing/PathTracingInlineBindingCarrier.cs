@@ -67,7 +67,8 @@ namespace Illusion.Rendering.Editor
             }
             // Samplers are probed through a 2D texture the carrier declares; without one (the bake reads textures only through the plugin's
             // table), a probe texture is added.
-            string sampleTexture = resources.Values.Where(r => r.Type == 2 && r.Dimension == 4 && r.ReturnType == 5).Select(r => names[r.Name]).FirstOrDefault();
+            string sampleTexture = resources.Values.Where(r => r.Type == 2 && r.Dimension == 4 && r.ReturnType == 5)
+                .Select(r => names[r.Name] + Index(r)).FirstOrDefault();
             if (sampleTexture == null && resources.Values.Any(r => r.Type == 3))
             {
                 sampleTexture = "_PathTracingInlineSamplerProbe";
@@ -83,7 +84,7 @@ namespace Illusion.Rendering.Editor
             foreach (var resource in resources.Values)
             {
                 if (resource.Name == Extension) continue;
-                string name = names[resource.Name] + (resource.BindCount > 1 ? "[NonUniformResourceIndex(pixel.x)]" : "");
+                string name = names[resource.Name] + Index(resource);
                 string n = "d" + index++;
                 if (resource.Type == 3)
                     code.Append($"sum += (uint){sampleTexture}.SampleLevel({name}, 0, 0).x;\n");
@@ -132,6 +133,9 @@ namespace Illusion.Rendering.Editor
             else if (type.Description.Class == 2 || type.Description.Class == 3) expression += "[0][0]";
             return expression;
         }
+
+        // A resource array has to be indexed before it can be read.
+        private static string Index(DxcCompiler.Resource resource) => resource.BindCount > 1 ? "[NonUniformResourceIndex(pixel.x)]" : "";
 
         private static bool IsUav(uint type) => type == 4 || type == 6 || type == 8 || type == 9 || type == 10 || type == 11;
 
